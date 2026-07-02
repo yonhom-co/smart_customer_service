@@ -1,8 +1,7 @@
-"""决策节点（类 Claude Code 的 hub）。
+"""决策节点（类 Claude Code 的 hub，二级路由）。
 
-- SkillRouter  : 粗路由——选 skill 加载 / 直接回复 / 结束（扫描 skills/ 索引拼 Prompt）
+- SkillRouter  : 二级路由——先判意图域(customer/data/flow)，再在该域选 skill
 - DecideAction  : 细路由——依据已加载 skill 步骤与历史，决定下一步工具调用或结束
-                  （无 skill 命中时即"兜底路由"，按工具名直连代码节点）
 """
 from __future__ import annotations
 
@@ -11,27 +10,35 @@ from pocketflow import Node
 from app.audit import audit
 from app.llm.client import LLMClient
 from app.skills import load_skill_index
+from app.skills.loader import DOMAINS
 from app.tools.registry import ToolRegistry
 
 
 class SkillRouter(Node):
-    """扫描 skills/ 生成索引，拼进 Prompt，让 LLM 选 skill 或直接回复。"""
+    """二级路由：先判 domain，再在该域内选 skill。解决 skill 爆炸，提升选择准确率。"""
 
     def __init__(self, llm: LLMClient, max_retries: int = 2, wait: int = 1):
         super().__init__(max_retries, wait)
         self.llm = llm
 
     def prep(self, shared):
-        idx = load_skill_index()          # 每次调用都扫描 → 支持热加载
+        idx = load_skill_index()
         shared["skill_index"] = idx
         return {"user_input": shared.get("user_input", ""), "skills": idx}
 
     def exec(self, prep):
-        skill_list = "\n".join(f"- {s.name}: {s.description}" for s in prep["skills"]) or "(无)"
+        skills = prep["skills"]
+        # 一次 LLM 调用同时定 domain 和 skill（省 API，不分两次）
+        domains_desc = "\n".join(f"- {k}: {v}" for k, v in DOMAINS.items())
+        skill_list = "\n".join(
+            f"- [{s.domain}] {s.name}: {s.description}" for s in skills
+        ) or "(无)"
         system = (
-            "你是能良电商AI中台的路由器。根据用户请求选择一个 skill 加载，或直接回复。\n"
-            f"可用 skills:\n{skill_list}\n\n"
-            '返回 JSON: {"action":"skill","skill":"<name>"} 或 {"action":"done","reply":"..."}'
+            "你是能良电商AI中台的路由器。先判断用户请求属于哪个域，再在该域选 skill。\n"
+            f"意图域:\n{domains_desc}\n\n"
+            f"可用 skills（[域] 名称: 描述）:\n{skill_list}\n\n"
+            '返回 JSON: {"action":"skill","domain":"<域>","skill":"<name>"} '
+            '或 {"action":"done","reply":"..."}'
         )
         msgs = [{"role": "system", "content": system},
                 {"role": "user", "content": prep["user_input"]}]
@@ -40,8 +47,20 @@ class SkillRouter(Node):
     def post(self, shared, prep, decision):
         action = decision.get("action", "done")
         if action == "skill":
-            shared["chosen_skill"] = decision.get("skill")
-            audit(shared, "skill_selected", skill=decision.get("skill"))
+            chosen = decision.get("skill")
+            domain = decision.get("domain", "")
+            # 校验：所选 skill 是否真属于该域（防 LLM 乱选）
+            valid = [s for s in prep["skills"] if s.name == chosen and (not domain or s.domain == domain)]
+            if not valid:
+                # 域不匹配也允许（LLM 可能判错域），但记审计
+                valid = [s for s in prep["skills"] if s.name == chosen]
+            if not valid:
+                shared["reply"] = f"未找到 skill: {chosen}"
+                audit(shared, "skill_not_found", skill=chosen)
+                return "done"
+            shared["chosen_skill"] = chosen
+            shared["chosen_domain"] = domain
+            audit(shared, "skill_selected", skill=chosen, domain=domain)
             return "skill"
         shared["reply"] = decision.get("reply", "(无回复)")
         audit(shared, "router_done")

@@ -3,6 +3,7 @@ name: restock
 description: 商品补货增加库存，需确认后执行（写操作）
 tools: [query_data, restock]
 risk: confirm
+domain: flow
 ---
 
 # 补货流程

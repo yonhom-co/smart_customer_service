@@ -3,6 +3,7 @@ name: customer-service-greet
 description: 客服开场与护栏，识别用户意图并礼貌引导（低风险，无写操作）
 tools: []
 risk: auto
+domain: customer
 ---
 
 # 客服开场与护栏

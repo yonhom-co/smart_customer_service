@@ -19,6 +19,7 @@ from app.llm.client import LLMClient
 from app.nodes.ask_human import AskHuman
 from app.nodes.compact import CompactHistory
 from app.nodes.decision import DecideAction, SkillRouter
+from app.nodes.guardrail import GuardrailNode
 from app.nodes.skill_exec import SkillExec
 from app.nodes.tool_exec import ToolExec
 from app.security.risk import RiskGate
@@ -44,9 +45,14 @@ def build_agent_flow(llm: LLMClient, registry: ToolRegistry | None = None) -> tu
     ask = AskHuman()
     tool = ToolExec(registry)
     compact = CompactHistory()
+    guardrail = GuardrailNode()
     end = _EndNode()
 
-    # 粗路由
+    # Guardrail 在最前：拦截敏感/非业务 → 转人工；否则进路由
+    guardrail - "pass" >> router
+    guardrail - "human" >> end    # 敏感/非业务 → 直接转人工回复
+
+    # 二级路由
     router - "skill" >> skill_exec
     router - "done" >> end
 
@@ -69,7 +75,7 @@ def build_agent_flow(llm: LLMClient, registry: ToolRegistry | None = None) -> tu
     tool >> compact
     compact >> decide
 
-    return Flow(start=router), registry
+    return Flow(start=guardrail), registry
 
 
 def new_shared(user_input: str, human_decisions: list | None = None,

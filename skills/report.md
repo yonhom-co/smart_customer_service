@@ -3,6 +3,7 @@ name: report
 description: 生成经营报表（日报/品类分析），多指标聚合 + LLM 解读
 tools: [generate_report]
 risk: auto
+domain: data
 ---
 
 # 报表生成流程

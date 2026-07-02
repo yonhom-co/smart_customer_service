@@ -23,8 +23,17 @@ class SkillIndex:
     description: str
     tools: list = field(default_factory=list)
     risk: str = "auto"      # auto / confirm / audit，与 config.security 风险矩阵对齐
+    domain: str = "general" # customer / data / flow / report，二级路由分组
     body: str = ""          # markdown 正文，命中时才加载进上下文
     path: str = ""
+
+
+# 域定义（二级路由用）
+DOMAINS = {
+    "customer": "客服问答（商品咨询/退换货/物流/售后）",
+    "data": "数据查询与报表（销量/库存/销售额/退款率/日报/品类分析）",
+    "flow": "业务流程操作（改价/上下架/补货/报活动，写操作需确认）",
+}
 
 
 def skills_dir() -> Path:
@@ -47,6 +56,7 @@ def parse_skill(path: Path) -> SkillIndex | None:
         description=meta.get("description", ""),
         tools=meta.get("tools", []),
         risk=meta.get("risk", "auto"),
+        domain=meta.get("domain", "general"),
         body=m.group(2).strip(),
         path=str(path),
     )

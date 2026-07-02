@@ -1,0 +1,107 @@
+"""FastAPI + SSE 流式应用。
+
+端点：
+- POST /chat  : 流式对话，SSE 返回事件流（工具执行进度 + 最终回复逐字）
+- GET  /health: 健康检查
+- GET  /skills: 列出可用 skill
+
+SSE 事件类型：
+- event: step      data: {"type":"skill_selected"/"tool_executed"/..., ...}
+- event: token     data: {"text":"..."}      最终回复逐字
+- event: done      data: {"reply":"..."}     结束
+"""
+from __future__ import annotations
+
+import json
+from contextlib import asynccontextmanager
+from typing import Any
+
+from fastapi import FastAPI
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
+
+from app.agent import build_agent_flow, new_shared
+from app.llm.client import AnthropicLLM, MockLLM, get_llm
+from app.sql.schema import init_db
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    init_db()  # 确保 DB 就绪
+    yield
+
+
+app = FastAPI(title="能良电商 AI 中台", version="0.1.0", lifespan=lifespan)
+
+
+class ChatRequest(BaseModel):
+    message: str
+    role: str = "operator"
+    human_decisions: list[str] | None = None  # 写操作确认（API 模式注入）
+
+
+@app.get("/health")
+def health():
+    return {"ok": True, "llm": get_llm().health_check()}
+
+
+@app.get("/skills")
+def list_skills():
+    from app.skills import load_skill_index
+    return [{"name": s.name, "domain": s.domain, "description": s.description} for s in load_skill_index()]
+
+
+def _sse(event: str, data: Any) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+@app.post("/chat")
+def chat(req: ChatRequest):
+    """流式对话。SSE 返回步骤事件 + 最终回复 token。"""
+    llm = get_llm()
+    flow, _ = build_agent_flow(llm)
+
+    def event_stream():
+        shared = new_shared(req.message, human_decisions=req.human_decisions, role=req.role)
+        # 先跑 Agent Loop（同步，工具执行），实时推送步骤事件
+        # PocketFlow 同步执行，这里先跑完收集审计，再流式最终回复
+        try:
+            flow.run(shared)
+        except Exception as e:
+            yield _sse("error", {"message": str(e)})
+            return
+        # 推送执行步骤
+        for a in shared.get("audit", []):
+            ev = a.get("event")
+            if ev in ("skill_selected", "tool_executed", "risk_gate", "human_confirm"):
+                yield _sse("step", a)
+        # 最终回复：若 live 模式，重新流式生成最终回复（基于上下文）
+        reply = shared.get("reply", "")
+        if isinstance(llm, AnthropicLLM) and reply:
+            # 用历史上下文流式重放最终回复（演示流式效果）
+            history = shared.get("history", [])
+            msgs = [{"role": "system",
+                     "content": "你是能良电商AI助手。基于对话历史与工具执行结果，流式输出最终回复。"},
+                    *history,
+                    {"role": "user", "content": "请给出最终回复。"}]
+            collected = ""
+            try:
+                for tok in llm.stream(msgs):
+                    collected += tok
+                    yield _sse("token", {"text": tok})
+            except Exception:
+                # 流式失败则用已生成的 reply
+                for tok in [reply[i:i+8] for i in range(0, len(reply), 8)]:
+                    yield _sse("token", {"text": tok})
+        else:
+            # mock 模式或无 reply：分块推送
+            for i in range(0, len(reply), 8):
+                yield _sse("token", {"text": reply[i:i+8]})
+        yield _sse("done", {"reply": reply})
+
+    return StreamingResponse(event_stream(), media_type="text/event-stream")
+
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app, host="0.0.0.0", port=8000)

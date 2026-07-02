@@ -3,6 +3,7 @@ name: knowledge-qa
 description: 商品参数/退换货FAQ/平台规则等知识类咨询，用检索增强回答
 tools: [search_knowledge]
 risk: auto
+domain: customer
 ---
 
 # 知识库问答流程

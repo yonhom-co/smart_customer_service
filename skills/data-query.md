@@ -3,6 +3,7 @@ name: data-query
 description: 业务/运营查询经营数据（销量/库存/销售额/退款率/毛利等指标），自然语言转SQL
 tools: [query_data]
 risk: auto
+domain: data
 ---
 
 # 数据查询流程

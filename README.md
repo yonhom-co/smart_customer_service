@@ -14,12 +14,13 @@
 - [x] Phase 3：数据查询 Text2SQL
 - [x] 报表生成扩展（C4 增量）
 - [x] Phase 4：业务流程助手 + 人工确认边界（C5/C6）
-  - 业务工具集（写操作）：改价/上下架/补货/报活动，改 DB 状态
-  - 权限分级：customer_service/operator/supervisor 三角色 → 可触发工具集
-  - RiskGate 双重强制：权限校验（越权 denied）+ 风险分级（confirm/audit → HITL）
-  - 流程 skill：price-change/restock/publish-product，含 HITL 分支
-  - 审计全链路：skill/risk_gate/human_confirm/tool_executed 可追溯
-  - 真实 glm-5.2 验证：自主改价流程，先查价再改，HITL 确认后 DB 真改（3999→3799）
+- [x] Phase 5：多 Agent/监督路由 + 客服 Guardrail + 流式输出
+  - 二级路由：SkillRouter 先判意图域(customer/data/flow)再选 skill，解决 skill 爆炸
+  - skill 加 domain 字段分组（customer/data/flow）
+  - 客服 Guardrail：敏感话题/非业务问题拦截转人工（纯规则，0 LLM 调用）
+  - FastAPI + SSE 流式：/chat 流式返回步骤事件+最终回复逐字，/health /skills 端点
+  - AnthropicLLM.stream() 流式 token
+  - 真实验证：二级路由正确判域(data)+选skill；Guardrail 拦截敏感(0 API)
 
 ## Text2SQL 使用
 
@@ -29,6 +30,24 @@ python -m app.sql.schema
 
 # 数据查询 demo
 python flow_sql.py
+```
+
+## Web 服务（SSE 流式）
+
+```bash
+# 启动 FastAPI 服务
+python -m app.web.app
+# 或 uvicorn app.web.app:app --reload
+
+# 健康检查
+curl http://localhost:8000/health
+
+# 列出 skill
+curl http://localhost:8000/skills
+
+# 流式对话（SSE）
+curl -X POST http://localhost:8000/chat -H "Content-Type: application/json" \
+  -d '{"message":"各品类销量多少"}'
 ```
 
 ## 快速开始

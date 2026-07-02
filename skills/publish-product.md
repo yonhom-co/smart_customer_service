@@ -3,6 +3,7 @@ name: publish-product
 description: 商品上架或下架，需确认后执行（写操作）
 tools: [query_data, publish_product]
 risk: confirm
+domain: flow
 ---
 
 # 上架/下架流程

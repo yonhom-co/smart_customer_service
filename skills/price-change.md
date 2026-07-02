@@ -3,6 +3,7 @@ name: price-change
 description: 修改商品售价，需确认后执行（高风险写操作）
 tools: [query_data, change_price]
 risk: confirm
+domain: flow
 ---
 
 # 改价流程

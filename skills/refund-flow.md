@@ -3,6 +3,7 @@ name: refund-flow
 description: 处理售后退款申请，查询订单、计算退款、创建退款单（高风险需人工确认）
 tools: [query_order, calc_refund, create_refund]
 risk: audit
+domain: customer
 ---
 
 # 退款流程

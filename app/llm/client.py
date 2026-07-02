@@ -138,6 +138,38 @@ class AnthropicLLM(LLMClient):
         payload = self._request(body)
         return self._extract_text(payload)
 
+    def stream(self, messages: list[dict]):
+        """流式对话：yield text 增量（跳过 thinking block）。
+
+        用 Anthropic stream API，逐 text_delta 产出。
+        """
+        import json as _json
+        system, rest = _split_system(messages)
+        body = {"model": self.cfg.model, "max_tokens": self.cfg.max_tokens,
+                "temperature": self.cfg.temperature, "messages": rest,
+                "thinking": {"type": "disabled"}, "stream": True}
+        if system:
+            body["system"] = system
+        url = self.cfg.base_url.rstrip("/") + "/v1/messages"
+        req = urllib.request.Request(
+            url, data=_json.dumps(body).encode("utf-8"),
+            headers={"x-api-key": self.cfg.api_key, "anthropic-version": "2023-06-01",
+                     "content-type": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            buf = ""
+            for line in resp:
+                if not line:
+                    continue
+                line = line.decode("utf-8").strip()
+                if not line.startswith("data:"):
+                    continue
+                data = _json.loads(line[5:].strip())
+                if data.get("type") == "content_block_delta":
+                    delta = data.get("delta", {})
+                    if delta.get("type") == "text_delta":
+                        yield delta.get("text", "")
+
     def chat_json(self, messages: list[dict]) -> dict:
         system, rest = _split_system(messages)
         body = {
