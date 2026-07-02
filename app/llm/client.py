@@ -17,7 +17,11 @@ from app.config import get_llm_config
 
 
 def extract_json(text: str) -> dict:
-    """从 LLM 文本中稳健提取首个 JSON 对象（兼容 markdown 代码块）。"""
+    """从 LLM 文本中稳健提取首个 JSON 对象。
+
+    兼容 markdown 代码块；LLM 偶发返回单引号 JSON（非标准），用 ast 兜底。
+    """
+    import ast
     t = text.strip()
     if t.startswith("```"):
         parts = t.split("```")
@@ -29,7 +33,19 @@ def extract_json(text: str) -> dict:
     start, end = t.find("{"), t.rfind("}")
     if start == -1 or end == -1:
         raise ValueError(f"未找到 JSON: {text[:200]}")
-    return json.loads(t[start : end + 1])
+    snippet = t[start : end + 1]
+    try:
+        return json.loads(snippet)
+    except json.JSONDecodeError:
+        pass
+    # 兜底：LLM 偶发返回单引号 JSON，ast.literal_eval 兼容 Python 字面量
+    try:
+        evaluated = ast.literal_eval(snippet)
+        if isinstance(evaluated, dict):
+            return evaluated
+    except (ValueError, SyntaxError):
+        pass
+    raise ValueError(f"非合法 JSON: {snippet[:200]}")
 
 
 def _split_system(messages: list[dict]) -> tuple[str, list[dict]]:
