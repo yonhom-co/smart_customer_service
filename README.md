@@ -15,12 +15,13 @@
 - [x] 报表生成扩展（C4 增量）
 - [x] Phase 4：业务流程助手 + 人工确认边界（C5/C6）
 - [x] Phase 5：多 Agent/监督路由 + 客服 Guardrail + 流式输出
-  - 二级路由：SkillRouter 先判意图域(customer/data/flow)再选 skill，解决 skill 爆炸
-  - skill 加 domain 字段分组（customer/data/flow）
-  - 客服 Guardrail：敏感话题/非业务问题拦截转人工（纯规则，0 LLM 调用）
-  - FastAPI + SSE 流式：/chat 流式返回步骤事件+最终回复逐字，/health /skills 端点
-  - AnthropicLLM.stream() 流式 token
-  - 真实验证：二级路由正确判域(data)+选skill；Guardrail 拦截敏感(0 API)
+- [x] Phase 6：评测体系与运营指标（C7）
+  - 离线评测框架：覆盖 routing/rag/text2sql/flow 四域
+    Guardrail准确率1.0 / RAG召回1.0 / SQL准确率1.0+自愈 / HITL正确率1.0
+  - LLM-as-Judge：四维度评分(相关性/准确性/完整性/帮助性) + 与人工一致性
+  - 在线运营指标：使用率/解决率/人工介入率/满意度，从 audit 采集落盘
+  - 评测CLI：`python -m app.eval.cli {eval|metrics|judge}`
+  - 真实 glm-5.2 验证：知识问答 Judge 综合分 5.0，理由准确
 
 ## Text2SQL 使用
 
@@ -30,6 +31,19 @@ python -m app.sql.schema
 
 # 数据查询 demo
 python flow_sql.py
+```
+
+## 评测与指标
+
+```bash
+# 离线评测（全能力域，0 API）
+python -m app.eval.cli eval
+
+# 在线运营指标汇总
+python -m app.eval.cli metrics
+
+# LLM Judge 单条评分（调 API）
+python -m app.eval.cli judge "手机能退货吗" "未激活可7天无理由..."
 ```
 
 ## Web 服务（SSE 流式）

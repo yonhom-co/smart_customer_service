@@ -53,26 +53,28 @@ def eval_text2sql() -> dict:
         llm = MockLLM(case.mock_sqls)
         result = text2sql(llm, case.question, max_rounds=2)
         ok = result.ok
-        # 检查期望值是否在结果中
-        matched = False
+        # 检查期望值是否在结果中（expect_contains 元素可为元组或单值）
         if ok and case.expect_contains:
             all_vals = [v for row in result.rows for v in row]
-            matched = all(any(abs(a - b) < 0.01 if isinstance(a, (int, float)) and isinstance(b, (int, float))
-                              else a == b for b in all_vals)
-                          for a, b in case.expect_contains if not isinstance(a, str))
-            matched = matched or all(
-                any(str(a) in str(v) and (str(b) in str(v) if not isinstance(b, str) else True)
-                    for v in [row for row in result.rows])
-                for a, b in (case.expect_contains or []) if isinstance(a, str)
-            )
-            # 简化：只要 ok 且有结果即认为基本正确（mock 下 SQL 已指定）
-            matched = ok
+            for exp in case.expect_contains:
+                # 元组 (a,b) 表示某行应同时含 a 和 b；单值表示结果中应含此值
+                targets = exp if isinstance(exp, tuple) else (exp,)
+                if not all(any(_match(t, v) for v in all_vals) for t in targets):
+                    ok = False
+                    break
         if ok:
             correct += 1
         results.append({"question": case.question, "ok": ok, "rows": result.row_count,
                         "sample": result.rows[:2] if ok else None})
     return {"total": len(EVAL_SET), "correct": correct,
             "accuracy": round(correct / len(EVAL_SET), 3), "details": results}
+
+
+def _match(expected, val) -> bool:
+    """匹配期望值（数值近似相等，字符串包含）。"""
+    if isinstance(expected, (int, float)) and isinstance(val, (int, float)):
+        return abs(expected - val) < 0.01
+    return str(expected) in str(val)
 
 
 def eval_self_healing() -> dict:
