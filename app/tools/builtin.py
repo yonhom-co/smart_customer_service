@@ -38,35 +38,58 @@ def generate_report(args: dict) -> str:
 
 
 def query_order(args: dict) -> str:
-    """查询订单详情（金额/状态/SKU 等），优先查经营数据库 orders 表。
+    """查询订单：按 order_id 精确查单条，或按 product_name 模糊查多条。
 
-    数据库未命中时回退到内置 legacy mock（仅 order_id='123'，兼容 Phase 1 退款 demo；
-    不计入经营统计，保持 orders 表为纯真实数据）。
+    product_name 会对 product 表的 name/brand/category 做 LIKE 模糊匹配
+    （如「耳机」匹配品类、「星耀」匹配品牌、「X9」匹配名称），JOIN orders 返回订单列表。
+
+    数据库未命中 order_id 时回退到内置 legacy mock（仅 order_id='123'，
+    兼容 Phase 1 退款 demo；不计入经营统计，保持 orders 表为纯真实数据）。
     """
     import sqlite3
     from app.sql.schema import DB_PATH, init_db
 
     order_id = str(args.get("order_id", "")).strip()
-    if not order_id:
-        return "请提供订单号"
+    product_name = str(args.get("product_name", "")).strip()
+    if not order_id and not product_name:
+        return "请提供订单号或产品名"
     # 库未初始化则建（兼容 demo 脚本未显式 init_db 的情况）
     if not DB_PATH.exists():
         init_db()
+
+    def _row_to_dict(r):
+        return {
+            "order_id": r[0], "platform": r[1], "sku": r[2], "qty": r[3],
+            "amount": r[4], "status": r[5], "paid_at": r[6], "customer": r[7],
+        }
+
     conn = sqlite3.connect(DB_PATH)
     try:
-        row = conn.execute(
-            "SELECT order_id, platform, sku, qty, amount, status, paid_at, customer "
-            "FROM orders WHERE order_id = ?",
-            (order_id,),
-        ).fetchone()
+        if order_id:
+            # 精确查询（优先于模糊）
+            row = conn.execute(
+                "SELECT order_id, platform, sku, qty, amount, status, paid_at, customer "
+                "FROM orders WHERE order_id = ?",
+                (order_id,),
+            ).fetchone()
+            if row:
+                return json.dumps(_row_to_dict(row), ensure_ascii=False)
+        # 产品名模糊查询：JOIN product，对 name/brand/category LIKE
+        if product_name:
+            like = f"%{product_name}%"
+            rows = conn.execute(
+                "SELECT o.order_id, o.platform, o.sku, o.qty, o.amount, o.status, o.paid_at, o.customer "
+                "FROM orders o JOIN product p ON o.sku = p.sku "
+                "WHERE p.name LIKE ? OR p.brand LIKE ? OR p.category LIKE ? "
+                "ORDER BY o.paid_at DESC",
+                (like, like, like),
+            ).fetchall()
+            if rows:
+                return json.dumps([_row_to_dict(r) for r in rows], ensure_ascii=False)
+            return f"未找到产品「{product_name}」相关的订单"
+        # order_id 精确查询未命中：回退 legacy mock（仅 '123'，兼容 Phase 1 退款 demo）
     finally:
         conn.close()
-    if row:
-        return json.dumps({
-            "order_id": row[0], "platform": row[1], "sku": row[2], "qty": row[3],
-            "amount": row[4], "status": row[5], "paid_at": row[6], "customer": row[7],
-        }, ensure_ascii=False)
-    # DB 未命中：回退 legacy mock（仅 '123'，兼容 Phase 1 退款 demo）
     legacy = {
         "123": {"order_id": "123", "sku": "手机-XYZ", "amount": 2999,
                 "status": "已签收", "paid_at": "2026-06-20"},
@@ -117,8 +140,9 @@ def build_create_refund_subflow() -> Flow:
 
 def default_registry() -> ToolRegistry:
     reg = ToolRegistry()
-    reg.register("query_order", "查询订单详情（金额/状态/SKU）",
-                 {"order_id": "订单号"}, query_order)
+    reg.register("query_order", "查询订单详情（金额/状态/SKU）：按订单号精确查，或按产品名/品牌/品类模糊查",
+                 {"order_id": "订单号（可选，精确查询）",
+                  "product_name": "产品名/品牌/品类（可选，模糊查询）"}, query_order)
     reg.register("calc_refund", "计算订单可退款金额",
                  {"order_id": "订单号"}, calc_refund)
     reg.register("create_refund", "创建退款单并通知用户（高风险，子流）",
