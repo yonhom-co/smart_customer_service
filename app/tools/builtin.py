@@ -74,15 +74,17 @@ def query_order(args: dict) -> str:
             ).fetchone()
             if row:
                 return json.dumps(_row_to_dict(row), ensure_ascii=False)
-        # 产品名模糊查询：JOIN product，对 name/brand/category LIKE
+        # 产品名模糊查询：JOIN product，对 sku/name/brand/category 做
+        # 大小写不敏感 LIKE（COLLATE NOCASE），覆盖 SKU 与中文名/品牌/品类
         if product_name:
             like = f"%{product_name}%"
             rows = conn.execute(
                 "SELECT o.order_id, o.platform, o.sku, o.qty, o.amount, o.status, o.paid_at, o.customer "
                 "FROM orders o JOIN product p ON o.sku = p.sku "
-                "WHERE p.name LIKE ? OR p.brand LIKE ? OR p.category LIKE ? "
+                "WHERE p.sku LIKE ? COLLATE NOCASE OR p.name LIKE ? COLLATE NOCASE "
+                "OR p.brand LIKE ? COLLATE NOCASE OR p.category LIKE ? COLLATE NOCASE "
                 "ORDER BY o.paid_at DESC",
-                (like, like, like),
+                (like, like, like, like),
             ).fetchall()
             if rows:
                 return json.dumps([_row_to_dict(r) for r in rows], ensure_ascii=False)
