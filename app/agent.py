@@ -79,8 +79,9 @@ def build_agent_flow(llm: LLMClient, registry: ToolRegistry | None = None) -> tu
 
 
 def new_shared(user_input: str, human_decisions: list | None = None,
-               max_steps: int = 8, role: str = "operator") -> dict:
-    """初始化运行时 shared store。role 控制权限（customer_service/operator/supervisor）。"""
+               max_steps: int = 8, role: str = "operator", session_id: str | None = None) -> dict:
+    """初始化运行时 shared store。role 控制权限；session_id 串联 trace。"""
+    import time as _t
     return {
         "user_input": user_input,
         "history": [{"role": "user", "content": user_input}],
@@ -95,4 +96,5 @@ def new_shared(user_input: str, human_decisions: list | None = None,
         "max_steps": max_steps,
         "human_decisions": human_decisions if human_decisions is not None else [],
         "role": role,
+        "session_id": session_id or f"s{_t.strftime('%y%m%d%H%M%S')}",
     }

@@ -19,6 +19,10 @@ class ToolExec(Node):
         meta = prep["meta"]
         if meta is None:
             return f"工具 {prep['tool']} 未注册"
+        # Phase 7: feature flag 关闭的工具不执行（紧急下线）
+        from app.feature_flag import is_tool_enabled
+        if not is_tool_enabled(prep["tool"]):
+            return f"工具 {prep['tool']} 已被禁用（feature flag）"
         if meta.is_subflow:
             local = {"tool_args": prep["args"]}      # 子流独立 shared
             meta.impl.run(local)

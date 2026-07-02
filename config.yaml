@@ -46,3 +46,16 @@ security:
     price_change: confirm
     publish: confirm
   require_human_for: [confirm, audit]  # 这两级强制走 AskHuman
+
+# Phase 7: Feature Flags（运行时开关，支持灰度发布与紧急回滚）
+# tool_<name>: false  → 紧急禁用某工具（不改代码）
+# skill_<name>: false → 紧急下线某 skill
+# 按角色灰度：值为 {role: bool}
+feature_flags:
+  # 默认全开；出问题时改这里即可下线，无需发版
+  _enabled: true               # 总开关（占位，确保段非空）
+  # 示例（取消注释即生效）：
+  # tool_change_price: false      # 紧急禁用改价工具
+  # skill_refund_flow:
+  #   supervisor: true
+  #   operator: false             # 仅主管灰度退款流程

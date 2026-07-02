@@ -63,7 +63,11 @@ def parse_skill(path: Path) -> SkillIndex | None:
 
 
 def load_skill_index() -> list[SkillIndex]:
-    """扫描 skills/ 生成索引；_ 前缀文件视为模板，不纳入。"""
+    """扫描 skills/ 生成索引；_ 前缀文件视为模板，不纳入。
+
+    Phase 7：feature flag 关闭的 skill 不入索引（紧急下线/灰度）。
+    """
+    from app.feature_flag import is_skill_enabled
     d = skills_dir()
     if not d.exists():
         return []
@@ -72,6 +76,6 @@ def load_skill_index() -> list[SkillIndex]:
         if p.name.startswith("_"):
             continue
         skill = parse_skill(p)
-        if skill:
+        if skill and is_skill_enabled(skill.name):
             out.append(skill)
     return out

@@ -16,12 +16,13 @@
 - [x] Phase 4：业务流程助手 + 人工确认边界（C5/C6）
 - [x] Phase 5：多 Agent/监督路由 + 客服 Guardrail + 流式输出
 - [x] Phase 6：评测体系与运营指标（C7）
-  - 离线评测框架：覆盖 routing/rag/text2sql/flow 四域
-    Guardrail准确率1.0 / RAG召回1.0 / SQL准确率1.0+自愈 / HITL正确率1.0
-  - LLM-as-Judge：四维度评分(相关性/准确性/完整性/帮助性) + 与人工一致性
-  - 在线运营指标：使用率/解决率/人工介入率/满意度，从 audit 采集落盘
-  - 评测CLI：`python -m app.eval.cli {eval|metrics|judge}`
-  - 真实 glm-5.2 验证：知识问答 Judge 综合分 5.0，理由准确
+- [x] Phase 7：安全权限收口与上线（C6 收口）
+  - 权限与风险边界文档（docs/security-boundary.md）：三角色矩阵 + 风险分级
+  - 全链路可观测性：audit 加 session_id 串联 + 落盘；/trace /roles /metrics 端点
+  - Feature Flag：运行时开关 skill/工具，支持紧急下线与按角色灰度
+  - 回滚预案 + 灰度发布策略（docs/rollback-and-release.md）
+  - 上线 checklist + 培训文档（业务/运营/客服/运维）
+  - 请求日志中间件 + 健康检查扩展
 
 ## Text2SQL 使用
 
