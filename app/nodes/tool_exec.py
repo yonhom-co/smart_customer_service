@@ -31,4 +31,5 @@ class ToolExec(Node):
         hist.append({"role": "assistant", "content": f"调用工具 {prep['tool']}({prep['args']})"})
         hist.append({"role": "tool", "content": str(result)})
         shared["tool_result"] = result
+        shared["last_tool_args"] = str(prep["args"])   # 供 DecideAction 防重复
         return "default"

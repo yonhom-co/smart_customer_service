@@ -36,6 +36,7 @@ security:
     create_refund: audit    # 创建退款单（高风险，必须人工确认）
     search_knowledge: auto  # 知识库检索（只读）
     query_data: auto        # 数据查询 Text2SQL（只读）
+    generate_report: auto   # 报表生成（只读，多查询聚合+LLM解读）
     # 通用占位（后续阶段接入真实工具时扩展）
     price_change: confirm
     publish: confirm

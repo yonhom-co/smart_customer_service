@@ -30,6 +30,13 @@ def query_data(args: dict) -> str:
     return result.to_text()
 
 
+def generate_report(args: dict) -> str:
+    """生成经营报表（日报/品类分析）。委托给 report，含 LLM 解读。"""
+    from app.nodes.report import generate_report as _gr
+    from app.llm.client import get_llm
+    return _gr(args, get_llm())
+
+
 def query_order(args: dict) -> str:
     """查询订单详情（金额/状态/SKU）。"""
     orders = {
@@ -93,4 +100,7 @@ def default_registry() -> ToolRegistry:
     # Phase 3: Text2SQL 数据查询工具（只读，自然语言查经营数据）
     reg.register("query_data", "查询经营数据（销量/库存/销售额/退款率等，自然语言转SQL）",
                  {"query": "自然语言查询"}, query_data)
+    # 报表生成工具（只读，多查询聚合+LLM解读）
+    reg.register("generate_report", "生成经营报表（日报：销量/销售额/退款率/毛利/库存预警；品类分析：各品类占比/TOP商品）",
+                 {"type": "daily 或 category"}, generate_report)
     return reg

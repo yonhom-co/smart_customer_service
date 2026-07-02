@@ -64,15 +64,26 @@ class DecideAction(Node):
         skill_ctx = "".join(f"\n## 已加载 skill: {n}\n{b}\n" for n, b in bodies.items()) or "(无 skill)"
         tools = self.registry.tool_list_text()
         history = shared.get("history", [])
+        last_tool = shared.get("tool_call", {}).get("tool")
         system = (
             "你是能良电商AI中台的执行决策器。依据已加载 skill 的步骤与历史，"
             "决定下一步工具调用或结束。"
             f"{skill_ctx}\n可用工具:\n{tools}\n\n"
+            "重要规则：\n"
+            "1. 当上一步工具已返回完整结果，直接 action=done 并基于结果给出最终回复，不要重复调用同一工具。\n"
+            "2. 只有需要新信息或新操作时才继续调用工具，且不重复相同调用。\n"
             '返回 JSON: {"action":"tool","tool":"<name>","args":{...}} '
             '或 {"action":"done","reply":"..."}'
         )
         msgs = [{"role": "system", "content": system}] + list(history)
-        return self.llm.chat_json(msgs)
+        decision = self.llm.chat_json(msgs)
+        # 代码级防重复：连续两次同一工具同一参数 → 强制结束，避免空转浪费 API
+        if decision.get("action") == "tool":
+            cur_tool = decision.get("tool")
+            cur_args = str(decision.get("args", {}))
+            if cur_tool == last_tool and cur_args == str(shared.get("last_tool_args", "")):
+                decision = {"action": "done", "reply": shared.get("tool_result", "(已完成)")}
+        return decision
 
     def post(self, shared, _prep, decision):
         shared["step_count"] = shared.get("step_count", 0) + 1

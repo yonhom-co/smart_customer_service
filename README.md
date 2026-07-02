@@ -6,19 +6,19 @@
 
 详见 [`能良电商AI中台复刻-开发计划.md`](./能良电商AI中台复刻-开发计划.md)。
 
-## 当前状态：Phase 3 ✅ 数据查询 Text2SQL
+## 当前状态：Phase 3+ ✅ 数据查询 + 报表生成
 
 - [x] Phase 0：环境与脚手架
 - [x] Phase 1：Agent Loop 内核（混合方案）
 - [x] Phase 2：知识库与 RAG
-- [x] Phase 3：数据查询 Text2SQL（稳定引擎层，代码节点）
-  - SQLite 示例经营库（商品/库存/订单/退款）+ 指标口径层元数据
-  - SQL 安全校验：仅 SELECT + 表白名单 + 禁写函数 + 强制 LIMIT + 禁多语句
-  - Text2SQL 节点：NL→SQL + 自愈循环（失败→修正→重试）
-  - query_data 工具接入 Agent Loop（只读，auto 免确认）
-  - data-query skill 引导
-  - 评测：查询准确率 + 自愈成功 + 写操作 100% 拦截
-  - 真实 glm-5.2 验证：自主生成 SQL 查询，结果含数据来源与口径说明
+- [x] Phase 3：数据查询 Text2SQL
+- [x] 报表生成扩展（C4 增量）
+  - 经营日报：销量/销售额/退款率/毛利/库存预警，多指标聚合
+  - 品类分析：各品类销量/销售额/毛利占比 + TOP商品
+  - 取数用确定 SQL（省 API），仅 LLM 解读调 1 次
+  - generate_report 工具（只读 auto）+ report skill
+  - 防 LLM 重复调用（prompt + 代码级双重保护，省流量）
+  - 真实 glm-5.2 验证：自主生成品类分析，含占比/毛利率/经营建议
 
 ## Text2SQL 使用
 
