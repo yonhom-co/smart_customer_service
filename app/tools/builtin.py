@@ -74,8 +74,7 @@ def query_order(args: dict) -> str:
             ).fetchone()
             if row:
                 return json.dumps(_row_to_dict(row), ensure_ascii=False)
-        # 产品名模糊查询：JOIN product，对 sku/name/brand/category 做
-        # 大小写不敏感 LIKE（COLLATE NOCASE），覆盖 SKU 与中文名/品牌/品类
+        # 产品名模糊查询：LIKE 字面匹配优先，空则 embedding 语义兜底
         if product_name:
             like = f"%{product_name}%"
             rows = conn.execute(
@@ -86,6 +85,17 @@ def query_order(args: dict) -> str:
                 "ORDER BY o.paid_at DESC",
                 (like, like, like, like),
             ).fetchall()
+            # LIKE 未命中 → embedding 语义兜底（口语/同义词/错别字，如「充电头」→「充电器」）
+            if not rows:
+                from app.rag.product_index import semantic_match_skus
+                skus = semantic_match_skus(product_name)
+                if skus:
+                    placeholders = ",".join("?" for _ in skus)
+                    rows = conn.execute(
+                        "SELECT order_id, platform, sku, qty, amount, status, paid_at, customer "
+                        f"FROM orders WHERE sku IN ({placeholders}) ORDER BY paid_at DESC",
+                        skus,
+                    ).fetchall()
             if rows:
                 return json.dumps([_row_to_dict(r) for r in rows], ensure_ascii=False)
             return f"未找到产品「{product_name}」相关的订单"

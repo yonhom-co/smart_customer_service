@@ -36,6 +36,9 @@ STATIC_DIR = Path(__file__).parent / "static"
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    # 启动时构建产品语义索引（供 query_order embedding 兜底；模型首次加载 2-5s）
+    from app.rag.product_index import build_product_index
+    build_product_index()
     yield
 
 
