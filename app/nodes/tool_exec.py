@@ -33,7 +33,8 @@ class ToolExec(Node):
         audit(shared, "tool_executed", tool=prep["tool"], result=str(result)[:200])
         hist = shared.setdefault("history", [])
         hist.append({"role": "assistant", "content": f"调用工具 {prep['tool']}({prep['args']})"})
-        hist.append({"role": "tool", "content": str(result)})
+        # 工具结果用 user 角色回传（Anthropic 仅认 user/assistant；OpenAI 的 "tool" 角色会被丢弃，导致 LLM 看不到结果）
+        hist.append({"role": "user", "content": f"工具 {prep['tool']} 返回：{result}"})
         shared["tool_result"] = result
         shared["last_tool_args"] = str(prep["args"])   # 供 DecideAction 防重复
         return "default"
