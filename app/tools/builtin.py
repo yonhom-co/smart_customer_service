@@ -1,0 +1,72 @@
+"""内置 mock 工具（Phase 1 演示）。
+
+- query_order / calc_refund : 普通 callable
+- create_refund             : Flow IS Node 子流（演示多步子任务嵌入：记录退款 → 通知用户）
+"""
+from __future__ import annotations
+
+import json
+
+from pocketflow import Flow, Node
+
+from app.tools.registry import ToolRegistry, ToolMeta
+
+
+def query_order(args: dict) -> str:
+    """查询订单详情（金额/状态/SKU）。"""
+    orders = {
+        "123": {"order_id": "123", "sku": "手机-XYZ", "amount": 2999, "status": "已签收", "paid_at": "2026-06-20"},
+    }
+    o = orders.get(str(args.get("order_id", "")))
+    return json.dumps(o, ensure_ascii=False) if o else f"订单 {args.get('order_id')} 不存在"
+
+
+def calc_refund(args: dict) -> str:
+    """计算订单可退款金额（mock：全额退款）。"""
+    return f"订单 {args.get('order_id')} 可退款金额 2999 元（全额）"
+
+
+class _RecordRefundNode(Node):
+    """子流第 1 步：记录退款单。"""
+
+    def prep(self, shared):
+        return shared.get("tool_args", {})
+
+    def exec(self, args):
+        return f"REFUND-{args.get('order_id', '?')}-001"
+
+    def post(self, shared, _prep, refund_id):
+        shared["refund_id"] = refund_id
+        return "default"
+
+
+class _NotifyNode(Node):
+    """子流第 2 步：通知用户。"""
+
+    def prep(self, shared):
+        return shared.get("refund_id", "?")
+
+    def exec(self, refund_id):
+        return f"已通知用户退款单 {refund_id}，48h 内到账"
+
+    def post(self, shared, _prep, msg):
+        shared["tool_result"] = f"退款已创建：{shared.get('refund_id')}；{msg}"
+        return "default"
+
+
+def build_create_refund_subflow() -> Flow:
+    """退款创建子流：记录退款单 → 通知用户（演示 Flow IS Node）。"""
+    rec, notify = _RecordRefundNode(), _NotifyNode()
+    rec >> notify
+    return Flow(start=rec)
+
+
+def default_registry() -> ToolRegistry:
+    reg = ToolRegistry()
+    reg.register("query_order", "查询订单详情（金额/状态/SKU）",
+                 {"order_id": "订单号"}, query_order)
+    reg.register("calc_refund", "计算订单可退款金额",
+                 {"order_id": "订单号"}, calc_refund)
+    reg.register("create_refund", "创建退款单并通知用户（高风险，子流）",
+                 {"order_id": "订单号"}, build_create_refund_subflow())
+    return reg

@@ -30,9 +30,11 @@ skills:
 security:
   # 操作风险分级矩阵：auto=自动执行 / confirm=需确认 / audit=需审核
   risk_levels:
-    query: auto            # 查询类
-    read: auto             # 只读类
-    price_change: confirm  # 改价
-    refund: audit          # 退款（高风险）
-    publish: confirm       # 上架/下架
+    # 按「工具名」分级：RiskGate 据此强制拦截，不采信 skill 声明
+    query_order: auto       # 查询订单（只读）
+    calc_refund: auto       # 计算退款金额（只读）
+    create_refund: audit    # 创建退款单（高风险，必须人工确认）
+    # 通用占位（后续阶段接入真实工具时扩展）
+    price_change: confirm
+    publish: confirm
   require_human_for: [confirm, audit]  # 这两级强制走 AskHuman

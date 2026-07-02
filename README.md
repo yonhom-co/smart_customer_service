@@ -6,13 +6,16 @@
 
 详见 [`能良电商AI中台复刻-开发计划.md`](./能良电商AI中台复刻-开发计划.md)。
 
-## 当前状态：Phase 0 ✅ 环境与脚手架
+## 当前状态：Phase 1 ✅ 类 Claude Code 内核
 
-- [x] Python 3.13 + `uv` 管理 `.venv`（不污染全局）
-- [x] PocketFlow 安装验证（100 行核心类齐全）
-- [x] 工程目录结构 + 配置（`.env` / `config.yaml`）
-- [x] `skills/` 目录骨架 + 模板 + 加载器
-- [x] Hello Flow demo（验证 Node/Flow/Shared Store 条件分支）
+- [x] Phase 0：环境与脚手架（uv/.venv、pocketflow、目录、skill 加载器、Hello Flow demo）
+- [x] Phase 1：Agent Loop 内核（混合方案）
+  - 业务可变层：SkillRouter / SkillExec（skill 双节点，热加载）
+  - 稳定引擎层：DecideAction / CompactHistory / ToolExec / ToolRegistry（含 Flow IS Node 子流）
+  - 安全强制层：RiskGate（按工具名查 config 矩阵，不采信 skill）+ AskHuman（HITL）+ 审计
+  - LLM：MockLLM（脚本化离线）+ OpenAICompatLLM（真实）
+  - 2 个示例 skill：`refund-flow.md`（high-risk）/ `customer-service-greet.md`（护栏）
+  - 测试 14 通过：多步退款、高风险拦截、skill 说跳过仍拦截、热加载、上下文压缩
 
 ## 快速开始
 
