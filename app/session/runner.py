@@ -12,9 +12,57 @@ decide(session_id, decision):
 """
 from __future__ import annotations
 
-from app.llm.client import MockLLM, get_llm
+from typing import Callable
+
+from app.llm.client import AnthropicLLM, MockLLM, get_llm
 from app.session.pending import PendingConfirmationError
 from app.session.store import SessionStore
+
+# 事件回调类型：on_event(event_type: str, data: dict)
+EventHandler = Callable[[str, dict], None]
+
+# 推送给前端的事件类型（其余 audit 事件内部用）
+PUSH_EVENTS = {"skill_selected", "tool_executed", "risk_gate", "human_confirm", "guardrail"}
+
+
+def _emit_audit(shared: dict, on_event: EventHandler | None) -> None:
+    """把新产生的 audit 事件推给前端（仅 PUSH_EVENTS 类型）。"""
+    if not on_event:
+        return
+    for a in shared.get("audit", []):
+        if a.get("event") in PUSH_EVENTS and not a.get("_pushed"):
+            on_event("step", a)
+            a["_pushed"] = True
+
+
+def _stream_reply(shared: dict, llm, on_event: EventHandler | None) -> str:
+    """用 llm.stream() 逐字生成最终回复，逐 token 推送。返回完整 reply。"""
+    reply = shared.get("reply", "")
+    # mock 或无 reply：直接分块推
+    if not isinstance(llm, AnthropicLLM) or not reply:
+        if on_event:
+            for i in range(0, len(reply), 8):
+                on_event("token", {"text": reply[i:i + 8]})
+        return reply
+    # live：用 history 流式重放最终回复
+    history = shared.get("history", [])
+    msgs = [{"role": "system",
+             "content": "你是能良电商AI助手。基于对话历史与工具执行结果，流式输出最终回复。"},
+            *history,
+            {"role": "user", "content": "请给出最终回复。"}]
+    collected = ""
+    try:
+        for tok in llm.stream(msgs):
+            collected += tok
+            if on_event:
+                on_event("token", {"text": tok})
+        return collected or reply
+    except Exception:
+        # 流式失败，用已生成的 reply 分块推
+        if on_event:
+            for i in range(0, len(reply), 8):
+                on_event("token", {"text": reply[i:i + 8]})
+        return reply
 
 
 def _load_shared_from_session(sess) -> dict:
@@ -44,8 +92,9 @@ def _persist_shared(store: SessionStore, sess, shared, status: str, reply: str =
 
 
 def run_session(session_id: str, message: str, role: str = "operator",
-                llm=None, store: SessionStore | None = None) -> dict:
-    """跑会话。返回 {status, reply, pending?, audit}。"""
+                llm=None, store: SessionStore | None = None,
+                on_event: EventHandler | None = None) -> dict:
+    """跑会话。on_event 实时推送步骤/流式token。返回 {status, reply, pending?, audit}。"""
     from app.agent import build_agent_flow   # 延迟导入避免循环
     store = store or SessionStore()
     llm = llm or get_llm()
@@ -58,28 +107,34 @@ def run_session(session_id: str, message: str, role: str = "operator",
     flow, _ = build_agent_flow(llm)
     try:
         flow.run(shared)
-        _persist_shared(store, sess, shared, "completed", shared.get("reply", ""))
-        return {"status": "completed", "reply": sess.reply, "audit": sess.audit[-10:]}
+        # 推送执行步骤
+        _emit_audit(shared, on_event)
+        # 流式生成最终回复
+        reply = _stream_reply(shared, llm, on_event)
+        _persist_shared(store, sess, shared, "completed", reply)
+        if on_event:
+            on_event("done", {"reply": reply, "status": "completed"})
+        return {"status": "completed", "reply": reply, "audit": sess.audit[-10:]}
     except PendingConfirmationError as e:
-        # 暂停：存 pending
+        _emit_audit(shared, on_event)
         sess.pending = e.pending
         _persist_shared(store, sess, shared, "awaiting_confirmation")
-        return {
-            "status": "awaiting_confirmation",
-            "pending": e.pending.__dict__,
-            "session_id": session_id,
-            "audit": sess.audit[-10:],
-        }
+        if on_event:
+            on_event("pending", {"pending": e.pending.__dict__, "session_id": session_id,
+                                 "status": "awaiting_confirmation"})
+            on_event("done", {"reply": "", "status": "awaiting_confirmation"})
+        return {"status": "awaiting_confirmation", "pending": e.pending.__dict__,
+                "session_id": session_id, "audit": sess.audit[-10:]}
     except Exception as e:
         _persist_shared(store, sess, shared, "failed", f"出错: {e}")
+        if on_event:
+            on_event("error", {"message": str(e)})
         return {"status": "failed", "reply": f"出错: {e}", "audit": sess.audit[-10:]}
 
 
-def decide(session_id: str, decision: str, store: SessionStore | None = None, llm=None) -> dict:
-    """用户对 pending 做决定（approved/rejected），恢复执行。
-
-    重跑 flow，注入决策。写操作在 AskHuman 通过后才执行，避免重复。
-    """
+def decide(session_id: str, decision: str, store: SessionStore | None = None, llm=None,
+           on_event: EventHandler | None = None) -> dict:
+    """用户对 pending 做决定，恢复执行（支持流式推送）。"""
     store = store or SessionStore()
     llm = llm or get_llm()
     sess = store.get(session_id)
@@ -89,24 +144,34 @@ def decide(session_id: str, decision: str, store: SessionStore | None = None, ll
         return {"status": "error", "reply": f"会话状态非待确认: {sess.status}"}
 
     shared = _load_shared_from_session(sess)
-    shared["human_decisions"] = [decision]   # 注入决策
+    shared["human_decisions"] = [decision]
     shared["interactive"] = False
 
-    from app.agent import build_agent_flow   # 延迟导入
+    from app.agent import build_agent_flow
     flow, _ = build_agent_flow(llm)
     try:
         flow.run(shared)
+        _emit_audit(shared, on_event)
+        reply = _stream_reply(shared, llm, on_event)
         sess.pending = None
-        _persist_shared(store, sess, shared, "completed", shared.get("reply", ""))
-        return {"status": "completed", "reply": sess.reply, "audit": sess.audit[-10:]}
+        _persist_shared(store, sess, shared, "completed", reply)
+        if on_event:
+            on_event("done", {"reply": reply, "status": "completed"})
+        return {"status": "completed", "reply": reply, "audit": sess.audit[-10:]}
     except PendingConfirmationError as e:
-        # 又遇到下一个待确认（多步写操作）
+        _emit_audit(shared, on_event)
         sess.pending = e.pending
         _persist_shared(store, sess, shared, "awaiting_confirmation")
+        if on_event:
+            on_event("pending", {"pending": e.pending.__dict__, "session_id": session_id,
+                                 "status": "awaiting_confirmation"})
+            on_event("done", {"reply": "", "status": "awaiting_confirmation"})
         return {"status": "awaiting_confirmation", "pending": e.pending.__dict__,
                 "session_id": session_id, "audit": sess.audit[-10:]}
     except Exception as e:
         _persist_shared(store, sess, shared, "failed", f"出错: {e}")
+        if on_event:
+            on_event("error", {"message": str(e)})
         return {"status": "failed", "reply": f"出错: {e}"}
 
 

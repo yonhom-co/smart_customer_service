@@ -1,5 +1,5 @@
-// 能良电商 AI 中台前端交互（异步 HITL 版）
-// 调 /chat (JSON) → 遇 awaiting_confirmation 弹卡片 → /decide 恢复
+// 能良电商 AI 中台前端交互（流式版）
+// /chat 与 /decide/stream 都是 SSE：step → token → pending/done
 
 const messagesEl = document.getElementById('messages');
 const inputEl = document.getElementById('input');
@@ -34,26 +34,27 @@ function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
 
-function addBubble(cls, text) {
+function addBubble(cls, html) {
   const div = document.createElement('div');
   div.className = `msg ${cls}`;
-  div.innerHTML = text;
+  div.innerHTML = html;
   messagesEl.appendChild(div);
   scrollDown();
   return div;
 }
 
-function renderSteps(audit) {
+function renderSteps(stepsHtml, audit) {
   const steps = (audit || []).filter(a => STEP_ICON[a.event]);
-  if (!steps.length) return '';
-  return '<div class="steps">' + steps.map(s => {
+  if (!steps.length) return stepsHtml || '';
+  let s = '<div class="steps">' + steps.map(a => {
     let detail = '';
-    if (s.event === 'skill_selected') detail = `${s.skill||''} ${s.domain?'('+s.domain+')':''}`;
-    else if (s.event === 'tool_executed') detail = s.tool;
-    else if (s.event === 'risk_gate') detail = `${s.tool} → ${s.decision} (${s.level})`;
-    else if (s.event === 'human_confirm') detail = `${s.tool} → ${s.decision}`;
-    return `<div class="step"><span class="icon">${STEP_ICON[s.event]}</span><span>${EVENT_LABEL[s.event]||s.event}: ${detail}</span></div>`;
+    if (a.event === 'skill_selected') detail = `${a.skill||''} ${a.domain?'('+a.domain+')':''}`;
+    else if (a.event === 'tool_executed') detail = a.tool;
+    else if (a.event === 'risk_gate') detail = `${a.tool} → ${a.decision} (${a.level})`;
+    else if (a.event === 'human_confirm') detail = `${a.tool} → ${a.decision}`;
+    return `<div class="step"><span class="icon">${STEP_ICON[a.event]}</span><span>${EVENT_LABEL[a.event]||a.event}: ${detail}</span></div>`;
   }).join('') + '</div>';
+  return s;
 }
 
 function renderHitlCard(sessionId, pending) {
@@ -66,9 +67,30 @@ function renderHitlCard(sessionId, pending) {
       <button class="btn-approve">批准执行</button>
       <button class="btn-reject">拒绝</button>
     </div>`;
-  card.querySelector('.btn-approve').onclick = () => decide(sessionId, 'approved', card);
-  card.querySelector('.btn-reject').onclick = () => decide(sessionId, 'rejected', card);
+  card.querySelector('.btn-approve').onclick = () => decideStream(sessionId, 'approved', card);
+  card.querySelector('.btn-reject').onclick = () => decideStream(sessionId, 'rejected', card);
   return card;
+}
+
+// 解析 SSE 流
+async function consumeSSE(response, onEvent) {
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const parts = buffer.split('\n\n');
+    buffer = parts.pop();
+    for (const part of parts) {
+      if (!part.trim()) continue;
+      const evM = part.match(/^event: (.+)$/m);
+      const dtM = part.match(/^data: (.+)$/m);
+      if (!evM || !dtM) continue;
+      try { onEvent(evM[1], JSON.parse(dtM[1])); } catch (e) {}
+    }
+  }
 }
 
 // 发送消息
@@ -80,13 +102,22 @@ async function send() {
   addBubble('user', escapeHtml(text));
   const aiDiv = addBubble('ai', '<span class="typing"></span>');
 
+  let replyText = '';
+  let stepsHtml = '';
+
   try {
-    const r = await fetch('/chat', {
+    const resp = await fetch('/chat', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({ message: text, role: roleEl.value }),
     });
-    const data = await r.json();
-    renderResult(aiDiv, data);
+    await consumeSSE(resp, (ev, data) => {
+      if (ev === 'step') { stepsHtml = renderSteps(stepsHtml, [data]); aiDiv.innerHTML = (replyText ? escapeHtml(replyText) : '<span class="typing"></span>') + stepsHtml; }
+      else if (ev === 'token') { replyText += data.text; aiDiv.innerHTML = escapeHtml(replyText) + '<span class="typing"></span>'; }
+      else if (ev === 'pending') { aiDiv.innerHTML = '⏸️ 已暂停，等待人工确认' + stepsHtml; aiDiv.appendChild(renderHitlCard(data.session_id, data.pending)); }
+      else if (ev === 'done') { if (data.reply) replyText = data.reply; aiDiv.innerHTML = escapeHtml(replyText) + stepsHtml; }
+      else if (ev === 'error') { aiDiv.innerHTML = '<span style="color:#dc2626">出错: ' + escapeHtml(data.message) + '</span>'; }
+      scrollDown();
+    });
   } catch (e) {
     aiDiv.innerHTML = '<span style="color:#dc2626">请求失败: ' + escapeHtml(e.message) + '</span>';
   } finally {
@@ -95,34 +126,28 @@ async function send() {
   }
 }
 
-function renderResult(aiDiv, data) {
-  if (data.status === 'completed') {
-    aiDiv.innerHTML = escapeHtml(data.reply || '(无回复)') + renderSteps(data.audit);
-  } else if (data.status === 'awaiting_confirmation') {
-    aiDiv.innerHTML = '<span>⏸️ 已暂停，等待人工确认</span>' + renderSteps(data.audit);
-    aiDiv.appendChild(renderHitlCard(data.session_id, data.pending));
-  } else if (data.status === 'failed') {
-    aiDiv.innerHTML = '<span style="color:#dc2626">' + escapeHtml(data.reply || '失败') + '</span>';
-  }
-  scrollDown();
-}
-
-// 异步 HITL 决定
-async function decide(sessionId, decision, card) {
+// 流式恢复 decide
+async function decideStream(sessionId, decision, card) {
   card.innerHTML = '<div class="desc">处理中...</div>';
+  const aiDiv = addBubble('ai', '<span class="typing"></span>');
+  let replyText = '';
+  let stepsHtml = '';
   try {
-    const r = await fetch(`/pending/${sessionId}/decide`, {
+    const resp = await fetch(`/pending/${sessionId}/decide/stream`, {
       method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({ decision }),
     });
-    const data = await r.json();
-    // 在新气泡显示恢复结果
-    const aiDiv = addBubble('ai', '<span class="typing"></span>');
-    renderResult(aiDiv, data);
-    // 移除确认卡片
     card.remove();
+    await consumeSSE(resp, (ev, data) => {
+      if (ev === 'step') { stepsHtml = renderSteps(stepsHtml, [data]); aiDiv.innerHTML = (replyText ? escapeHtml(replyText) : '<span class="typing"></span>') + stepsHtml; }
+      else if (ev === 'token') { replyText += data.text; aiDiv.innerHTML = escapeHtml(replyText) + '<span class="typing"></span>'; }
+      else if (ev === 'pending') { aiDiv.innerHTML = '⏸️ 仍需确认' + stepsHtml; aiDiv.appendChild(renderHitlCard(data.session_id, data.pending)); }
+      else if (ev === 'done') { if (data.reply) replyText = data.reply; aiDiv.innerHTML = escapeHtml(replyText) + stepsHtml; }
+      else if (ev === 'error') { aiDiv.innerHTML = '<span style="color:#dc2626">出错: ' + escapeHtml(data.message) + '</span>'; }
+      scrollDown();
+    });
   } catch (e) {
-    card.innerHTML = '<div class="desc" style="color:#dc2626">出错: ' + escapeHtml(e.message) + '</div>';
+    aiDiv.innerHTML = '<span style="color:#dc2626">请求失败: ' + escapeHtml(e.message) + '</span>';
   }
 }
 

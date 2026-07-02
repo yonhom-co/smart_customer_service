@@ -125,18 +125,46 @@ def metrics():
     return MetricsStore().summary()
 
 
+def _sse(event: str, data: Any) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
 @app.post("/chat")
 def chat(req: ChatRequest):
-    """异步对话。返回结构化结果（含 pending 状态）。
+    """流式对话。SSE 推送 step/token/pending/done 事件。
 
-    与旧版 SSE 的区别：遇到高风险操作暂停返回 awaiting_confirmation，
-    前端拿到 pending 后调 /decide 决定，再恢复执行。
+    遇高风险操作：推 pending 事件后结束流（前端弹卡片）；
+    用户 decide 后走 /pending/{id}/decide/stream 流式恢复。
     """
     import uuid as _uuid
     from app.session import run_session
     session_id = req.session_id or f"s{_uuid.uuid4().hex[:10]}"
-    result = run_session(session_id, req.message, req.role)
-    return {"session_id": session_id, **result}
+
+    def event_stream():
+        # 每个事件通过队列同步推送（PocketFlow 同步执行，回调直接 yield）
+        queue: list[str] = []
+
+        def on_event(ev: str, data: dict) -> None:
+            queue.append(_sse(ev, {**data, "session_id": session_id}))
+
+        import threading
+        # 在线程中跑（同步 flow 不阻塞生成器），主线程 yield
+        result_holder: dict = {}
+        def _run():
+            result_holder["result"] = run_session(session_id, req.message, req.role, on_event=on_event)
+        t = threading.Thread(target=_run)
+        t.start()
+        # 主线程轮询推送
+        import time as _t
+        while t.is_alive():
+            while queue:
+                yield queue.pop(0)
+            _t.sleep(0.02)
+        t.join()
+        while queue:
+            yield queue.pop(0)
+
+    return StreamingResponse(event_stream(), media_type="text/event-stream")
 
 
 @app.get("/pending/{session_id}")
@@ -151,12 +179,40 @@ def pending(session_id: str):
 
 @app.post("/pending/{session_id}/decide")
 def pending_decide(session_id: str, req: DecideRequest):
-    """对待确认项做决定，恢复执行。"""
+    """对待确认项做决定（非流式，兼容）。"""
     from app.session import decide
     if req.decision not in ("approved", "rejected"):
         return JSONResponse({"status": "error", "reply": "decision 需为 approved/rejected"}, 400)
     result = decide(session_id, req.decision)
     return {"session_id": session_id, **result}
+
+
+@app.post("/pending/{session_id}/decide/stream")
+def pending_decide_stream(session_id: str, req: DecideRequest):
+    """流式恢复：decide 后 SSE 推送 step/token/done。"""
+    from app.session import decide
+
+    def event_stream():
+        queue: list[str] = []
+
+        def on_event(ev: str, data: dict) -> None:
+            queue.append(_sse(ev, {**data, "session_id": session_id}))
+
+        import threading, time as _t
+        result_holder: dict = {}
+        def _run():
+            result_holder["result"] = decide(session_id, req.decision, on_event=on_event)
+        t = threading.Thread(target=_run)
+        t.start()
+        while t.is_alive():
+            while queue:
+                yield queue.pop(0)
+            _t.sleep(0.02)
+        t.join()
+        while queue:
+            yield queue.pop(0)
+
+    return StreamingResponse(event_stream(), media_type="text/event-stream")
 
 
 @app.get("/sessions")
