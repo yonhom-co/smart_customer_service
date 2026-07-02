@@ -1,8 +1,10 @@
-"""统一 LLM 客户端：MockLLM（离线/测试）+ OpenAICompatLLM（真实）。
+"""统一 LLM 客户端：MockLLM（离线/测试）+ AnthropicLLM（真实，Anthropic API 格式）。
+
+适配火山方舟(Ark)的 Anthropic 兼容网关（.env 的 ARK_* 字段）。
 
 决策节点（SkillRouter / DecideAction）通过 chat_json 获取结构化决策 JSON。
-- MockLLM：脚本化队列，按调用顺序返回预设决策；队列耗尽返回 done，避免无限循环。
-- OpenAICompatLLM：OpenAI 兼容 /chat/completions（OpenAI/DeepSeek/Moonshot/通义/本地）。
+- MockLLM：脚本化队列，按调用顺序返回预设决策；队列耗尽返回 done。
+- AnthropicLLM：Anthropic /v1/messages 格式；正确处理 thinking block（glm-5.2 等带思考模型）。
 """
 from __future__ import annotations
 
@@ -28,6 +30,14 @@ def extract_json(text: str) -> dict:
     if start == -1 or end == -1:
         raise ValueError(f"未找到 JSON: {text[:200]}")
     return json.loads(t[start : end + 1])
+
+
+def _split_system(messages: list[dict]) -> tuple[str, list[dict]]:
+    """Anthropic 把 system 提为顶层字段；其余 messages 必须严格 user/assistant 交替。"""
+    sys_parts = [m["content"] for m in messages if m.get("role") == "system"]
+    rest = [{"role": m["role"], "content": m["content"]}
+            for m in messages if m.get("role") != "system"]
+    return "\n\n".join(sys_parts), rest
 
 
 class LLMClient(ABC):
@@ -81,43 +91,65 @@ class MockLLM(LLMClient):
         return {"ok": True, "mode": "mock", "note": "MockLLM 脚本化模式。", "script_len": len(self._script)}
 
 
-class OpenAICompatLLM(LLMClient):
-    """OpenAI 兼容 /chat/completions（适用于 OpenAI/DeepSeek/Moonshot/通义/本地）。"""
+class AnthropicLLM(LLMClient):
+    """Anthropic /v1/messages 格式（适配 Ark 兼容网关）。
+
+    正确处理 thinking block：glm-5.2 等模型会先输出 thinking，再输出 text，
+    本客户端只返回 text block 内容拼接。
+    """
 
     def __init__(self, cfg=None):
-        from app.config import get_llm_config as _g
-        self.cfg = cfg or _g()
+        self.cfg = cfg or get_llm_config()
 
-    def _request(self, body: dict) -> str:
+    def _request(self, body: dict) -> dict:
         cfg = self.cfg
-        url = (cfg.base_url or "https://api.openai.com/v1").rstrip("/") + "/chat/completions"
+        url = cfg.base_url.rstrip("/") + "/v1/messages"
         req = urllib.request.Request(
             url,
             data=json.dumps(body).encode("utf-8"),
-            headers={"Authorization": f"Bearer {cfg.api_key}", "Content-Type": "application/json"},
+            headers={
+                "x-api-key": cfg.api_key,
+                "anthropic-version": "2023-06-01",
+                "content-type": "application/json",
+            },
         )
         try:
-            with urllib.request.urlopen(req, timeout=60) as r:
-                payload = json.loads(r.read())
-            return payload["choices"][0]["message"]["content"]
+            with urllib.request.urlopen(req, timeout=120) as r:
+                return json.loads(r.read())
         except urllib.error.HTTPError as e:
-            raise RuntimeError(f"LLM HTTP {e.code}: {e.read().decode('utf-8', 'ignore')[:300]}") from e
+            raise RuntimeError(f"LLM HTTP {e.code}: {e.read().decode('utf-8', 'ignore')[:400]}") from e
+
+    @staticmethod
+    def _extract_text(payload: dict) -> str:
+        """从 Anthropic 响应中提取所有 text block 内容（跳过 thinking block）。"""
+        out = []
+        for block in payload.get("content", []):
+            if block.get("type") == "text":
+                out.append(block.get("text", ""))
+        return "".join(out)
 
     def chat(self, messages: list[dict]) -> str:
-        return self._request({
-            "model": self.cfg.model, "messages": messages,
-            "temperature": self.cfg.temperature, "max_tokens": self.cfg.max_tokens,
-        })
+        system, rest = _split_system(messages)
+        body = {"model": self.cfg.model, "max_tokens": self.cfg.max_tokens,
+                "temperature": self.cfg.temperature, "messages": rest,
+                "thinking": {"type": "disabled"}}
+        if system:
+            body["system"] = system
+        payload = self._request(body)
+        return self._extract_text(payload)
 
     def chat_json(self, messages: list[dict]) -> dict:
-        msgs = list(messages)
-        if msgs and msgs[0]["role"] == "system":
-            msgs[0] = {**msgs[0], "content": msgs[0]["content"].rstrip() + "\n严格只输出 JSON，不要 markdown 代码块。"}
-        return extract_json(self._request({
-            "model": self.cfg.model, "messages": msgs,
-            "temperature": self.cfg.temperature, "max_tokens": self.cfg.max_tokens,
-            "response_format": {"type": "json_object"},
-        }))
+        system, rest = _split_system(messages)
+        body = {
+            "model": self.cfg.model,
+            "max_tokens": self.cfg.max_tokens,
+            "temperature": self.cfg.temperature,
+            "messages": rest,
+            "thinking": {"type": "disabled"},
+            "system": (system.rstrip() + "\n严格只输出一个 JSON 对象，不要 markdown 代码块，不要解释。").strip(),
+        }
+        payload = self._request(body)
+        return extract_json(self._extract_text(payload))
 
     @property
     def is_mock(self) -> bool:
@@ -126,16 +158,17 @@ class OpenAICompatLLM(LLMClient):
     def health_check(self) -> dict:
         return {
             "ok": True, "mode": "live", "provider": self.cfg.provider,
-            "model": self.cfg.model or "(unset)", "base_url": self.cfg.base_url or "(default)",
+            "format": "anthropic", "model": self.cfg.model or "(unset)",
+            "base_url": self.cfg.base_url,
         }
 
 
 def get_llm(script: list | None = None) -> LLMClient:
-    """工厂：有 script 或 mock 配置 → MockLLM；否则真实 OpenAICompatLLM。"""
+    """工厂：有 script 或无 key → MockLLM；否则 AnthropicLLM。"""
     cfg = get_llm_config()
     if script is not None or cfg.is_mock:
         return MockLLM(script)
-    return OpenAICompatLLM(cfg)
+    return AnthropicLLM(cfg)
 
 
 if __name__ == "__main__":

@@ -31,7 +31,10 @@ class LLMConfig:
 
 
 def _load_dotenv() -> None:
-    """简易 .env 解析（避免引入 python-dotenv 依赖）。"""
+    """简易 .env 解析（避免引入 python-dotenv 依赖）。
+
+    支持：行内注释（` #` 后为注释，但不误伤 URL 中的 #）、去除首尾空白。
+    """
     env_path = ROOT / ".env"
     if not env_path.exists():
         return
@@ -40,7 +43,14 @@ def _load_dotenv() -> None:
         if not line or line.startswith("#") or "=" not in line:
             continue
         k, v = line.split("=", 1)
-        os.environ.setdefault(k.strip(), v.strip())
+        v = v.strip()
+        # 行内注释：仅当 " #"（空格井号）出现且不在引号内时剥离
+        if " #" in v and not (v.startswith('"') or v.startswith("'")):
+            v = v.split(" #", 1)[0].rstrip()
+        # 去除外层引号
+        if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
+            v = v[1:-1]
+        os.environ.setdefault(k.strip(), v)
 
 
 def _expand(value: Any) -> Any:
@@ -66,12 +76,19 @@ def load_config() -> dict:
 
 
 def get_llm_config() -> LLMConfig:
-    cfg = load_config()["llm"]
+    """读取 LLM 配置：优先火山方舟(Ark) ARK_* 字段，兼容 LLM_* 字段。
+
+    .env 用 Ark 网关约定：ARK_BASE_URL / ARK_API_KEY / ARK_MODEL（及多模型 ARK_MODEL_*）。
+    """
+    load_config()  # 触发 _load_dotenv，确保环境变量已注入
+    ark_key = os.environ.get("ARK_API_KEY", "")
+    llm_key = os.environ.get("LLM_API_KEY", "")
+    api_key = ark_key or llm_key
     return LLMConfig(
-        provider=cfg["provider"],
-        model=cfg.get("model", ""),
-        base_url=cfg.get("base_url", ""),
-        api_key=os.environ.get("LLM_API_KEY", ""),
-        temperature=cfg.get("temperature", 0.0),
-        max_tokens=cfg.get("max_tokens", 2048),
+        provider="ark" if ark_key else (os.environ.get("LLM_PROVIDER", "") or "mock"),
+        model=os.environ.get("ARK_MODEL", "") or os.environ.get("LLM_MODEL", ""),
+        base_url=os.environ.get("ARK_BASE_URL", "") or os.environ.get("LLM_BASE_URL", ""),
+        api_key=api_key,
+        temperature=float(os.environ.get("ARK_TEMPERATURE", 0.0)),
+        max_tokens=int(os.environ.get("ARK_MAX_TOKENS", 2048)),
     )
