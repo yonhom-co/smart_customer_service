@@ -47,26 +47,27 @@ python -m app.eval.cli metrics
 python -m app.eval.cli judge "手机能退货吗" "未激活可7天无理由..."
 ```
 
-## Web 服务（SSE 流式）
+## Web 服务（异步 HITL）
 
 ```bash
-# 启动服务
 python -m app.web.app
-# 浏览器访问 http://localhost:8000  ← 前端界面
+# 浏览器访问 http://localhost:8000
 ```
 
-前端功能：
-- 对话区：流式显示 AI 回复（逐字）
-- 步骤时间线：显示 skill 选择/工具执行/风险校验/人工确认全过程
-- HITL 确认卡片：高风险操作弹确认（演示版用预填决策）
-- 角色切换：客服/运营/主管，影响权限
-- 侧栏：skill 列表 + 快速示例
+**异步 HITL 流程**（真实可用版）：
+1. 用户发消息 → `/chat` 跑到高风险操作 → **暂停**，返回 `awaiting_confirmation`
+2. 前端弹确认卡片 → 用户点批准/拒绝 → 调 `/pending/{id}/decide`
+3. 后端注入决策恢复执行 → 返回结果
+
+会话持久化（SQLite），跨请求/跨设备可恢复。
+
+前端：对话区 + 步骤时间线 + HITL 确认卡片 + 角色切换 + skill 侧栏
 
 API 端点：
-- `GET /` 前端页面
-- `POST /chat` 流式对话（SSE）
-- `GET /health` 健康检查 · `GET /skills` skill 列表
-- `GET /roles` 角色权限 · `GET /metrics` 在线指标 · `GET /trace/{id}` 会话追溯
+- `GET /` 前端 · `POST /chat` 异步对话
+- `GET /pending/{id}` 待确认项 · `POST /pending/{id}/decide` 决定
+- `GET /sessions` 待确认会话列表（客服工作台）
+- `GET /health` · `GET /skills` · `GET /roles` · `GET /metrics` · `GET /trace/{id}`
 
 ## 快速开始
 

@@ -73,7 +73,10 @@ class ChatRequest(BaseModel):
     message: str
     role: str = "operator"
     session_id: str | None = None
-    human_decisions: list[str] | None = None  # 写操作确认（API 模式注入）
+
+
+class DecideRequest(BaseModel):
+    decision: str   # approved / rejected
 
 
 @app.get("/health")
@@ -122,57 +125,47 @@ def metrics():
     return MetricsStore().summary()
 
 
-def _sse(event: str, data: Any) -> str:
-    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
-
-
 @app.post("/chat")
 def chat(req: ChatRequest):
-    """流式对话。SSE 返回步骤事件 + 最终回复 token。"""
-    llm = get_llm()
-    flow, _ = build_agent_flow(llm)
+    """异步对话。返回结构化结果（含 pending 状态）。
 
-    def event_stream():
-        shared = new_shared(req.message, human_decisions=req.human_decisions,
-                            role=req.role, session_id=req.session_id)
-        try:
-            flow.run(shared)
-        except Exception as e:
-            yield _sse("error", {"message": str(e)})
-            return
-        # 采集在线指标
-        m = collect_from_audit(shared, session_id=shared.get("session_id"))
-        MetricsStore().record(m)
-        # 推送执行步骤
-        for a in shared.get("audit", []):
-            ev = a.get("event")
-            if ev in ("skill_selected", "tool_executed", "risk_gate", "human_confirm"):
-                yield _sse("step", a)
-        # 最终回复：若 live 模式，重新流式生成最终回复（基于上下文）
-        reply = shared.get("reply", "")
-        if isinstance(llm, AnthropicLLM) and reply:
-            # 用历史上下文流式重放最终回复（演示流式效果）
-            history = shared.get("history", [])
-            msgs = [{"role": "system",
-                     "content": "你是能良电商AI助手。基于对话历史与工具执行结果，流式输出最终回复。"},
-                    *history,
-                    {"role": "user", "content": "请给出最终回复。"}]
-            collected = ""
-            try:
-                for tok in llm.stream(msgs):
-                    collected += tok
-                    yield _sse("token", {"text": tok})
-            except Exception:
-                # 流式失败则用已生成的 reply
-                for tok in [reply[i:i+8] for i in range(0, len(reply), 8)]:
-                    yield _sse("token", {"text": tok})
-        else:
-            # mock 模式或无 reply：分块推送
-            for i in range(0, len(reply), 8):
-                yield _sse("token", {"text": reply[i:i+8]})
-        yield _sse("done", {"reply": reply})
+    与旧版 SSE 的区别：遇到高风险操作暂停返回 awaiting_confirmation，
+    前端拿到 pending 后调 /decide 决定，再恢复执行。
+    """
+    import uuid as _uuid
+    from app.session import run_session
+    session_id = req.session_id or f"s{_uuid.uuid4().hex[:10]}"
+    result = run_session(session_id, req.message, req.role)
+    return {"session_id": session_id, **result}
 
-    return StreamingResponse(event_stream(), media_type="text/event-stream")
+
+@app.get("/pending/{session_id}")
+def pending(session_id: str):
+    """查某会话的待确认项。"""
+    from app.session import get_pending
+    p = get_pending(session_id)
+    if not p:
+        return {"status": "no_pending"}
+    return p
+
+
+@app.post("/pending/{session_id}/decide")
+def pending_decide(session_id: str, req: DecideRequest):
+    """对待确认项做决定，恢复执行。"""
+    from app.session import decide
+    if req.decision not in ("approved", "rejected"):
+        return JSONResponse({"status": "error", "reply": "decision 需为 approved/rejected"}, 400)
+    result = decide(session_id, req.decision)
+    return {"session_id": session_id, **result}
+
+
+@app.get("/sessions")
+def sessions(role: str | None = None):
+    """列会话（客服工作台用）。可按 role 过滤待确认。"""
+    from app.session import SessionStore
+    store = SessionStore()
+    return [s.__dict__ | {"pending": s.pending.__dict__ if s.pending else None}
+            for s in store.list_pending(role)]
 
 
 if __name__ == "__main__":
