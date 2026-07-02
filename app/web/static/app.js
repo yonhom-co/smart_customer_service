@@ -72,7 +72,7 @@ function renderHitlCard(sessionId, pending) {
   return card;
 }
 
-// 解析 SSE 流
+// 解析 SSE 流（按 SSE 规范：事件以空行分隔，data 行可多行拼接）
 async function consumeSSE(response, onEvent) {
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -81,16 +81,32 @@ async function consumeSSE(response, onEvent) {
     const { done, value } = await reader.read();
     if (done) break;
     buffer += decoder.decode(value, { stream: true });
-    const parts = buffer.split('\n\n');
-    buffer = parts.pop();
-    for (const part of parts) {
-      if (!part.trim()) continue;
-      const evM = part.match(/^event: (.+)$/m);
-      const dtM = part.match(/^data: (.+)$/m);
-      if (!evM || !dtM) continue;
-      try { onEvent(evM[1], JSON.parse(dtM[1])); } catch (e) {}
+    // 按空行切分事件（\n\n 分隔）
+    let idx;
+    while ((idx = buffer.indexOf('\n\n')) !== -1) {
+      const raw = buffer.slice(0, idx);
+      buffer = buffer.slice(idx + 2);
+      const ev = parseSSEBlock(raw);
+      if (ev) onEvent(ev.event, ev.data);
     }
   }
+  // 处理尾部残留
+  if (buffer.trim()) {
+    const ev = parseSSEBlock(buffer);
+    if (ev) onEvent(ev.event, ev.data);
+  }
+}
+
+function parseSSEBlock(raw) {
+  let event = 'message';
+  let dataStr = '';
+  for (const line of raw.split('\n')) {
+    if (line.startsWith('event:')) event = line.slice(6).trim();
+    else if (line.startsWith('data:')) dataStr += line.slice(5).trim();
+  }
+  if (!dataStr) return null;
+  try { return { event, data: JSON.parse(dataStr) }; }
+  catch (e) { return { event, data: { _raw: dataStr } }; }  // 非 JSON 数据兜底
 }
 
 // 发送消息
