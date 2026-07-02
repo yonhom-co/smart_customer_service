@@ -6,16 +6,36 @@
 
 详见 [`能良电商AI中台复刻-开发计划.md`](./能良电商AI中台复刻-开发计划.md)。
 
-## 当前状态：Phase 1 ✅ 类 Claude Code 内核
+## 当前状态：Phase 2 ✅ 知识库与 RAG
 
-- [x] Phase 0：环境与脚手架（uv/.venv、pocketflow、目录、skill 加载器、Hello Flow demo）
+- [x] Phase 0：环境与脚手架
 - [x] Phase 1：Agent Loop 内核（混合方案）
-  - 业务可变层：SkillRouter / SkillExec（skill 双节点，热加载）
-  - 稳定引擎层：DecideAction / CompactHistory / ToolExec / ToolRegistry（含 Flow IS Node 子流）
-  - 安全强制层：RiskGate（按工具名查 config 矩阵，不采信 skill）+ AskHuman（HITL）+ 审计
-  - LLM：MockLLM（脚本化离线）+ OpenAICompatLLM（真实）
-  - 2 个示例 skill：`refund-flow.md`（high-risk）/ `customer-service-greet.md`（护栏）
-  - 测试 14 通过：多步退款、高风险拦截、skill 说跳过仍拦截、热加载、上下文压缩
+- [x] Phase 2：知识库与 RAG（稳定引擎层，代码节点）
+  - Embedding：本地 sentence-transformers + bge-small-zh-v1.5（走 hf-mirror 镜像，离线运行）
+  - 入库 pipeline：markdown→切块(按标题)→embedding→入向量库(内存+JSON持久化)
+  - 检索：向量余弦召回 + BM25 关键词重排（中文 bigram 分词）
+  - Agentic-RAG：agent 自主决定读哪些文档/多轮检索
+  - search_knowledge 工具接入 Agent Loop（只读，auto 免确认）
+  - knowledge-qa skill（业务可变层引导）
+  - 知识管理 CLI：`python -m app.rag.admin {ingest|list|remove|reset|eval|search}`
+  - 评测：Top-3 召回率 10/10 = 100%
+  - 真实 glm-5.2 验证：自主检索知识库准确回答 FAQ
+
+## RAG 使用
+
+```bash
+# 入库知识（data/knowledge/*.md）
+python -m app.rag.admin ingest
+
+# 评测召回率
+python -m app.rag.admin eval
+
+# 检索测试
+python -m app.rag.admin search "手机激活能退货吗"
+
+# 端到端 demo
+python flow_rag.py
+```
 
 ## 快速开始
 

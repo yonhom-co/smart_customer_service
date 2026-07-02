@@ -7,11 +7,13 @@ requires-python = ">=3.11"
 dependencies = [
     "pocketflow>=0.0.3",
     "pyyaml>=6.0",
+    "sentence-transformers>=3.0",
+    "numpy>=1.26",
 ]
 
 [project.optional-dependencies]
-# Phase 1+ 按需启用，避免 Phase 0 引入重依赖
-rag = ["chromadb", "sentence-transformers"]
+# 后续阶段按需启用
+rag = ["numpy>=1.26"]
 sql = ["sqlalchemy"]
 web = ["fastapi", "uvicorn", "websockets"]
 dev = ["pytest", "ruff"]

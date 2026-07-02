@@ -34,6 +34,7 @@ security:
     query_order: auto       # 查询订单（只读）
     calc_refund: auto       # 计算退款金额（只读）
     create_refund: audit    # 创建退款单（高风险，必须人工确认）
+    search_knowledge: auto  # 知识库检索（只读）
     # 通用占位（后续阶段接入真实工具时扩展）
     price_change: confirm
     publish: confirm

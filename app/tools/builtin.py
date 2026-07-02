@@ -12,6 +12,12 @@ from pocketflow import Flow, Node
 from app.tools.registry import ToolRegistry, ToolMeta
 
 
+def search_knowledge(args: dict) -> str:
+    """检索知识库（商品/FAQ/规则）。委托给 agentic_rag 的实现，避免循环导入。"""
+    from app.nodes.agentic_rag import search_knowledge as _sk
+    return _sk(args)
+
+
 def query_order(args: dict) -> str:
     """查询订单详情（金额/状态/SKU）。"""
     orders = {
@@ -69,4 +75,7 @@ def default_registry() -> ToolRegistry:
                  {"order_id": "订单号"}, calc_refund)
     reg.register("create_refund", "创建退款单并通知用户（高风险，子流）",
                  {"order_id": "订单号"}, build_create_refund_subflow())
+    # Phase 2: RAG 检索工具（知识库问答）
+    reg.register("search_knowledge", "检索知识库（商品参数/退换货FAQ/平台规则）",
+                 {"query": "查询词"}, search_knowledge)
     return reg
