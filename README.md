@@ -50,20 +50,23 @@ python -m app.eval.cli judge "手机能退货吗" "未激活可7天无理由..."
 ## Web 服务（SSE 流式）
 
 ```bash
-# 启动 FastAPI 服务
+# 启动服务
 python -m app.web.app
-# 或 uvicorn app.web.app:app --reload
-
-# 健康检查
-curl http://localhost:8000/health
-
-# 列出 skill
-curl http://localhost:8000/skills
-
-# 流式对话（SSE）
-curl -X POST http://localhost:8000/chat -H "Content-Type: application/json" \
-  -d '{"message":"各品类销量多少"}'
+# 浏览器访问 http://localhost:8000  ← 前端界面
 ```
+
+前端功能：
+- 对话区：流式显示 AI 回复（逐字）
+- 步骤时间线：显示 skill 选择/工具执行/风险校验/人工确认全过程
+- HITL 确认卡片：高风险操作弹确认（演示版用预填决策）
+- 角色切换：客服/运营/主管，影响权限
+- 侧栏：skill 列表 + 快速示例
+
+API 端点：
+- `GET /` 前端页面
+- `POST /chat` 流式对话（SSE）
+- `GET /health` 健康检查 · `GET /skills` skill 列表
+- `GET /roles` 角色权限 · `GET /metrics` 在线指标 · `GET /trace/{id}` 会话追溯
 
 ## 快速开始
 

@@ -15,10 +15,12 @@ from __future__ import annotations
 import json
 import time
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Query, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from app.agent import build_agent_flow, new_shared
@@ -28,6 +30,8 @@ from app.llm.client import AnthropicLLM, MockLLM, get_llm
 from app.security.permission import ROLE_PERMISSIONS
 from app.sql.schema import init_db
 
+STATIC_DIR = Path(__file__).parent / "static"
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -36,6 +40,23 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="能良电商 AI 中台", version="0.1.0", lifespan=lifespan)
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+@app.middleware("http")
+async def request_logger(request: Request, call_next):
+    """请求日志中间件：记录每个请求的方法/路径/耗时/状态。"""
+    start = time.time()
+    response = await call_next(request)
+    ms = round((time.time() - start) * 1000)
+    print(f"[{request.method}] {request.url.path} -> {response.status_code} ({ms}ms)")
+    return response
+
+
+@app.get("/")
+def index():
+    """前端首页。"""
+    return FileResponse(STATIC_DIR / "index.html")
 
 
 @app.middleware("http")

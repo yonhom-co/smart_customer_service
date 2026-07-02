@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>能良电商 AI 中台</title>
+<style>
+  :root {
+    --primary: #2563eb; --primary-dark: #1d4ed8;
+    --bg: #f8fafc; --chat-bg: #fff; --border: #e2e8f0;
+    --text: #1e293b; --muted: #64748b;
+    --success: #16a34a; --warn: #d97706; --danger: #dc2626;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+         background: var(--bg); color: var(--text); height: 100vh; display: flex; flex-direction: column; }
+  header { background: var(--primary); color: #fff; padding: 12px 24px; display: flex; align-items: center; gap: 16px; }
+  header h1 { font-size: 18px; font-weight: 600; }
+  header .role-select { margin-left: auto; display: flex; align-items: center; gap: 8px; font-size: 14px; }
+  header select { padding: 4px 8px; border-radius: 6px; border: none; }
+  main { flex: 1; display: flex; overflow: hidden; }
+  /* 对话区 */
+  .chat-panel { flex: 1; display: flex; flex-direction: column; background: var(--chat-bg); }
+  .messages { flex: 1; overflow-y: auto; padding: 24px; display: flex; flex-direction: column; gap: 16px; }
+  .msg { max-width: 75%; padding: 12px 16px; border-radius: 12px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; }
+  .msg.user { align-self: flex-end; background: var(--primary); color: #fff; border-bottom-right-radius: 4px; }
+  .msg.ai { align-self: flex-start; background: #f1f5f9; border-bottom-left-radius: 4px; }
+  .msg .meta { font-size: 12px; color: var(--muted); margin-top: 4px; }
+  /* 步骤时间线 */
+  .msg.ai .steps { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--border); }
+  .step { font-size: 13px; color: var(--muted); padding: 3px 0; display: flex; align-items: center; gap: 6px; }
+  .step .icon { width: 16px; text-align: center; }
+  /* HITL 确认卡片 */
+  .hitl-card { background: #fff7ed; border: 1px solid #fed7aa; border-radius: 8px; padding: 12px; margin-top: 8px; }
+  .hitl-card .title { font-weight: 600; color: var(--warn); margin-bottom: 6px; display: flex; align-items: center; gap: 6px; }
+  .hitl-card .desc { font-size: 13px; color: var(--text); margin-bottom: 10px; }
+  .hitl-card .btns { display: flex; gap: 8px; }
+  .hitl-card button { padding: 6px 16px; border-radius: 6px; border: none; cursor: pointer; font-size: 14px; font-weight: 500; }
+  .btn-approve { background: var(--success); color: #fff; }
+  .btn-reject { background: #e2e8f0; color: var(--text); }
+  .btn-approve:hover { background: #15803d; }
+  .btn-reject:hover { background: #cbd5e1; }
+  /* 输入区 */
+  .input-bar { padding: 16px 24px; border-top: 1px solid var(--border); display: flex; gap: 12px; background: #fff; }
+  .input-bar input { flex: 1; padding: 10px 14px; border: 1px solid var(--border); border-radius: 8px; font-size: 14px; outline: none; }
+  .input-bar input:focus { border-color: var(--primary); }
+  .input-bar button { padding: 10px 24px; background: var(--primary); color: #fff; border: none; border-radius: 8px; cursor: pointer; font-size: 14px; }
+  .input-bar button:hover { background: var(--primary-dark); }
+  .input-bar button:disabled { background: #94a3b8; cursor: not-allowed; }
+  /* 侧栏 */
+  .sidebar { width: 280px; border-left: 1px solid var(--border); background: #fff; padding: 16px; overflow-y: auto; }
+  .sidebar h3 { font-size: 13px; color: var(--muted); margin-bottom: 8px; text-transform: uppercase; }
+  .skill-item { padding: 8px 10px; background: #f8fafc; border-radius: 6px; margin-bottom: 6px; font-size: 13px; }
+  .skill-item .name { font-weight: 500; }
+  .skill-item .desc { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .badge { display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: 11px; font-weight: 500; }
+  .badge-customer { background: #dbeafe; color: #1e40af; }
+  .badge-data { background: #d1fae5; color: #065f46; }
+  .badge-flow { background: #fef3c7; color: #92400e; }
+  .typing { display: inline-block; width: 3px; height: 16px; background: var(--muted); animation: blink 1s infinite; vertical-align: middle; }
+  @keyframes blink { 50% { opacity: 0; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>能良电商 AI 中台</h1>
+  <div class="role-select">
+    <span>当前角色</span>
+    <select id="role">
+      <option value="customer_service">客服</option>
+      <option value="operator" selected>运营</option>
+      <option value="supervisor">主管</option>
+    </select>
+  </div>
+</header>
+<main>
+  <div class="chat-panel">
+    <div class="messages" id="messages">
+      <div class="msg ai">您好，这里是能良电商 AI 中台。可以查商品、查数据、出报表，也能改价/补货/退款（需确认）。请问需要什么帮助？</div>
+    </div>
+    <div class="input-bar">
+      <input id="input" type="text" placeholder="输入消息，如「手机激活能退货吗」「各品类销量」「把 X9-256 改成 3799」" autofocus>
+      <button id="send" onclick="send()">发送</button>
+    </div>
+  </div>
+  <div class="sidebar">
+    <h3>可用 Skill</h3>
+    <div id="skills"></div>
+    <h3 style="margin-top:16px;">快速示例</h3>
+    <div id="examples">
+      <div class="skill-item" style="cursor:pointer" onclick="fill('手机激活了能退货吗')">手机激活退货咨询</div>
+      <div class="skill-item" style="cursor:pointer" onclick="fill('各品类销量多少')">查各品类销量</div>
+      <div class="skill-item" style="cursor:pointer" onclick="fill('出一份经营日报')">生成经营日报</div>
+      <div class="skill-item" style="cursor:pointer" onclick="fill('把 X9-256 改成 3799')">改价（需确认）</div>
+    </div>
+  </div>
+</main>
+<script src="app.js"></script>
+</body>
+</html>
