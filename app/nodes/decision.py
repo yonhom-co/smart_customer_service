@@ -91,6 +91,7 @@ class DecideAction(Node):
             "重要规则：\n"
             "1. 当上一步工具已返回完整结果，直接 action=done 并基于结果给出最终回复，不要重复调用同一工具。\n"
             "2. 只有需要新信息或新操作时才继续调用工具，且不重复相同调用。\n"
+            "3. 只能调用上方「可用工具」列表中存在的工具，严禁编造工具名；退款/退货创建一律用 create_refund。\n"
             '返回 JSON: {"action":"tool","tool":"<name>","args":{...}} '
             '或 {"action":"done","reply":"..."}'
         )

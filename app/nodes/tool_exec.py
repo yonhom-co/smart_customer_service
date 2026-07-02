@@ -18,7 +18,8 @@ class ToolExec(Node):
     def exec(self, prep):
         meta = prep["meta"]
         if meta is None:
-            return f"工具 {prep['tool']} 未注册"
+            avail = ", ".join(self.registry.names())
+            return f"工具 {prep['tool']} 未注册，请从可用工具中选择：{avail}"
         # Phase 7: feature flag 关闭的工具不执行（紧急下线）
         from app.feature_flag import is_tool_enabled
         if not is_tool_enabled(prep["tool"]):
