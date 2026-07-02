@@ -18,6 +18,18 @@ def search_knowledge(args: dict) -> str:
     return _sk(args)
 
 
+def query_data(args: dict) -> str:
+    """自然语言查经营数据（Text2SQL）。委托给 text2sql，用 AgentLoop 共享的 LLM。"""
+    from app.nodes.text2sql import text2sql
+    # 工具调用是单次的，这里需要一个 LLM 实例；复用全局（mock 时为 mock，live 时真实）
+    from app.llm.client import get_llm
+    question = args.get("query", "")
+    result = text2sql(get_llm(), question, max_rounds=2)
+    if not result.ok:
+        return f"查询失败：{result.error}"
+    return result.to_text()
+
+
 def query_order(args: dict) -> str:
     """查询订单详情（金额/状态/SKU）。"""
     orders = {
@@ -78,4 +90,7 @@ def default_registry() -> ToolRegistry:
     # Phase 2: RAG 检索工具（知识库问答）
     reg.register("search_knowledge", "检索知识库（商品参数/退换货FAQ/平台规则）",
                  {"query": "查询词"}, search_knowledge)
+    # Phase 3: Text2SQL 数据查询工具（只读，自然语言查经营数据）
+    reg.register("query_data", "查询经营数据（销量/库存/销售额/退款率等，自然语言转SQL）",
+                 {"query": "自然语言查询"}, query_data)
     return reg

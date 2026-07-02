@@ -6,35 +6,28 @@
 
 详见 [`能良电商AI中台复刻-开发计划.md`](./能良电商AI中台复刻-开发计划.md)。
 
-## 当前状态：Phase 2 ✅ 知识库与 RAG
+## 当前状态：Phase 3 ✅ 数据查询 Text2SQL
 
 - [x] Phase 0：环境与脚手架
 - [x] Phase 1：Agent Loop 内核（混合方案）
-- [x] Phase 2：知识库与 RAG（稳定引擎层，代码节点）
-  - Embedding：本地 sentence-transformers + bge-small-zh-v1.5（走 hf-mirror 镜像，离线运行）
-  - 入库 pipeline：markdown→切块(按标题)→embedding→入向量库(内存+JSON持久化)
-  - 检索：向量余弦召回 + BM25 关键词重排（中文 bigram 分词）
-  - Agentic-RAG：agent 自主决定读哪些文档/多轮检索
-  - search_knowledge 工具接入 Agent Loop（只读，auto 免确认）
-  - knowledge-qa skill（业务可变层引导）
-  - 知识管理 CLI：`python -m app.rag.admin {ingest|list|remove|reset|eval|search}`
-  - 评测：Top-3 召回率 10/10 = 100%
-  - 真实 glm-5.2 验证：自主检索知识库准确回答 FAQ
+- [x] Phase 2：知识库与 RAG
+- [x] Phase 3：数据查询 Text2SQL（稳定引擎层，代码节点）
+  - SQLite 示例经营库（商品/库存/订单/退款）+ 指标口径层元数据
+  - SQL 安全校验：仅 SELECT + 表白名单 + 禁写函数 + 强制 LIMIT + 禁多语句
+  - Text2SQL 节点：NL→SQL + 自愈循环（失败→修正→重试）
+  - query_data 工具接入 Agent Loop（只读，auto 免确认）
+  - data-query skill 引导
+  - 评测：查询准确率 + 自愈成功 + 写操作 100% 拦截
+  - 真实 glm-5.2 验证：自主生成 SQL 查询，结果含数据来源与口径说明
 
-## RAG 使用
+## Text2SQL 使用
 
 ```bash
-# 入库知识（data/knowledge/*.md）
-python -m app.rag.admin ingest
+# 初始化示例数据库
+python -m app.sql.schema
 
-# 评测召回率
-python -m app.rag.admin eval
-
-# 检索测试
-python -m app.rag.admin search "手机激活能退货吗"
-
-# 端到端 demo
-python flow_rag.py
+# 数据查询 demo
+python flow_sql.py
 ```
 
 ## 快速开始
