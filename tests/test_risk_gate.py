@@ -12,8 +12,19 @@ def test_risk_levels_from_config():
 
 def test_gate_asks_for_high_risk_proceeds_for_auto():
     g = RiskGate()
-    assert g._run({"tool_call": {"tool": "create_refund", "args": {}}}) == "ask"
-    assert g._run({"tool_call": {"tool": "query_order", "args": {}}}) == "proceed"
+    # create_refund 需 supervisor 权限 + audit 风险 → ask
+    assert g._run({"role": "supervisor", "tool_call": {"tool": "create_refund", "args": {}}}) == "ask"
+    # query_order 只读 → proceed
+    assert g._run({"role": "operator", "tool_call": {"tool": "query_order", "args": {}}}) == "proceed"
+
+
+def test_gate_denies_unauthorized():
+    """无权限 → denied，不进 AskHuman。"""
+    g = RiskGate()
+    # operator 无 create_refund 权限
+    assert g._run({"role": "operator", "tool_call": {"tool": "create_refund", "args": {}}}) == "denied"
+    # customer_service 无 change_price 权限
+    assert g._run({"role": "customer_service", "tool_call": {"tool": "change_price", "args": {}}}) == "denied"
 
 
 def test_skill_declares_auto_but_riskgate_still_blocks(tmp_path, monkeypatch):
@@ -32,4 +43,5 @@ def test_skill_declares_auto_but_riskgate_still_blocks(tmp_path, monkeypatch):
     # 但 RiskGate 仍强制拦截 create_refund
     assert requires_human("create_refund") is True
     g = RiskGate()
-    assert g._run({"tool_call": {"tool": "create_refund", "args": {}}}) == "ask"
+    # supervisor 有权限 → 仍被风险强制拦截（代码层，不采信 skill 声明）
+    assert g._run({"role": "supervisor", "tool_call": {"tool": "create_refund", "args": {}}}) == "ask"

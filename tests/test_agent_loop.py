@@ -21,7 +21,7 @@ def test_refund_flow_calls_multiple_tools_and_completes():
         {"action": "done", "reply": "退款已创建，单号 REFUND-123-001。"},
     ]
     flow, _ = build_agent_flow(MockLLM(script))
-    shared = new_shared("我想退款，订单123", human_decisions=["approved"])
+    shared = new_shared("我想退款，订单123", human_decisions=["approved"], role="supervisor")
     flow.run(shared)
 
     assert "REFUND-123-001" in shared["reply"]
@@ -56,7 +56,7 @@ def test_rejected_high_risk_not_executed():
         {"action": "done", "reply": "退款未创建（用户未确认）。"},
     ]
     flow, _ = build_agent_flow(MockLLM(script))
-    shared = new_shared("退款订单123", human_decisions=["rejected"])
+    shared = new_shared("退款订单123", human_decisions=["rejected"], role="supervisor")
     flow.run(shared)
     # create_refund 经 RiskGate→AskHuman 拒绝，未执行
     assert "create_refund" not in _executed_tools(shared)

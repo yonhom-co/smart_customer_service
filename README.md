@@ -13,12 +13,13 @@
 - [x] Phase 2：知识库与 RAG
 - [x] Phase 3：数据查询 Text2SQL
 - [x] 报表生成扩展（C4 增量）
-  - 经营日报：销量/销售额/退款率/毛利/库存预警，多指标聚合
-  - 品类分析：各品类销量/销售额/毛利占比 + TOP商品
-  - 取数用确定 SQL（省 API），仅 LLM 解读调 1 次
-  - generate_report 工具（只读 auto）+ report skill
-  - 防 LLM 重复调用（prompt + 代码级双重保护，省流量）
-  - 真实 glm-5.2 验证：自主生成品类分析，含占比/毛利率/经营建议
+- [x] Phase 4：业务流程助手 + 人工确认边界（C5/C6）
+  - 业务工具集（写操作）：改价/上下架/补货/报活动，改 DB 状态
+  - 权限分级：customer_service/operator/supervisor 三角色 → 可触发工具集
+  - RiskGate 双重强制：权限校验（越权 denied）+ 风险分级（confirm/audit → HITL）
+  - 流程 skill：price-change/restock/publish-product，含 HITL 分支
+  - 审计全链路：skill/risk_gate/human_confirm/tool_executed 可追溯
+  - 真实 glm-5.2 验证：自主改价流程，先查价再改，HITL 确认后 DB 真改（3999→3799）
 
 ## Text2SQL 使用
 

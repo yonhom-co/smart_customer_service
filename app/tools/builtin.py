@@ -103,4 +103,7 @@ def default_registry() -> ToolRegistry:
     # 报表生成工具（只读，多查询聚合+LLM解读）
     reg.register("generate_report", "生成经营报表（日报：销量/销售额/退款率/毛利/库存预警；品类分析：各品类占比/TOP商品）",
                  {"type": "daily 或 category"}, generate_report)
+    # Phase 4: 业务工具集（写操作，必须经 RiskGate 确认）
+    from app.tools.business import register_business_tools
+    register_business_tools(reg)
     return reg

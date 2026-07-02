@@ -58,11 +58,12 @@ def build_agent_flow(llm: LLMClient, registry: ToolRegistry | None = None) -> tu
     decide - "skill" >> skill_exec
     decide - "done" >> end
 
-    # 风险门 → 放行 or 人工确认
+    # 风险门 → 放行 / 人工确认 / 越权拒绝
     risk - "proceed" >> tool
     risk - "ask" >> ask
+    risk - "denied" >> compact     # 越权：拒绝执行，回主循环
     ask - "approved" >> tool
-    ask - "rejected" >> compact
+    ask - "rejected" >> compact    # 拒绝确认：不执行，回主循环
 
     # 工具执行后压缩历史，回到细路由
     tool >> compact
@@ -71,8 +72,9 @@ def build_agent_flow(llm: LLMClient, registry: ToolRegistry | None = None) -> tu
     return Flow(start=router), registry
 
 
-def new_shared(user_input: str, human_decisions: list | None = None, max_steps: int = 8) -> dict:
-    """初始化运行时 shared store。"""
+def new_shared(user_input: str, human_decisions: list | None = None,
+               max_steps: int = 8, role: str = "operator") -> dict:
+    """初始化运行时 shared store。role 控制权限（customer_service/operator/supervisor）。"""
     return {
         "user_input": user_input,
         "history": [{"role": "user", "content": user_input}],
@@ -86,4 +88,5 @@ def new_shared(user_input: str, human_decisions: list | None = None, max_steps: 
         "step_count": 0,
         "max_steps": max_steps,
         "human_decisions": human_decisions if human_decisions is not None else [],
+        "role": role,
     }

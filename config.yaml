@@ -37,6 +37,11 @@ security:
     search_knowledge: auto  # 知识库检索（只读）
     query_data: auto        # 数据查询 Text2SQL（只读）
     generate_report: auto   # 报表生成（只读，多查询聚合+LLM解读）
+    # Phase 4 业务工具（写操作，必须确认）
+    change_price: confirm    # 改价（需确认）
+    publish_product: confirm # 上架/下架（需确认）
+    restock: confirm          # 补货（需确认）
+    apply_promotion: audit   # 报活动（需审核，高风险）
     # 通用占位（后续阶段接入真实工具时扩展）
     price_change: confirm
     publish: confirm
