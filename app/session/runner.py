@@ -99,8 +99,17 @@ def run_session(session_id: str, message: str, role: str = "operator",
     store = store or SessionStore()
     llm = llm or get_llm()
 
-    # 创建会话
-    sess = store.create(session_id, role, message)
+    # 多轮会话：已存在则追加新消息（保留历史），否则新建
+    sess = store.get(session_id)
+    if sess is None:
+        sess = store.create(session_id, role, message)
+    else:
+        sess.user_input = message
+        sess.role = role
+        sess.history.append({"role": "user", "content": message})
+        sess.status = "running"
+        sess.pending = None
+        store.update(sess)
     shared = _load_shared_from_session(sess)
     shared["interactive"] = False
 
@@ -111,6 +120,9 @@ def run_session(session_id: str, message: str, role: str = "operator",
         _emit_audit(shared, on_event)
         # 流式生成最终回复
         reply = _stream_reply(shared, llm, on_event)
+        # 把本轮回复写入 history，供下一轮上下文
+        if reply:
+            shared.setdefault("history", []).append({"role": "assistant", "content": reply})
         _persist_shared(store, sess, shared, "completed", reply)
         if on_event:
             on_event("done", {"reply": reply, "status": "completed"})

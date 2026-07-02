@@ -5,6 +5,7 @@ const messagesEl = document.getElementById('messages');
 const inputEl = document.getElementById('input');
 const sendBtn = document.getElementById('send');
 const roleEl = document.getElementById('role');
+let sessionId = null;   // 多轮对话复用同一会话
 
 const STEP_ICON = {
   skill_selected: '🎯', tool_executed: '🔧', risk_gate: '🛡️',
@@ -124,9 +125,10 @@ async function send() {
   try {
     const resp = await fetch('/chat', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({ message: text, role: roleEl.value }),
+      body: JSON.stringify({ message: text, role: roleEl.value, session_id: sessionId }),
     });
     await consumeSSE(resp, (ev, data) => {
+      if (data.session_id) sessionId = data.session_id;
       if (ev === 'step') { stepsHtml = renderSteps(stepsHtml, [data]); aiDiv.innerHTML = (replyText ? escapeHtml(replyText) : '<span class="typing"></span>') + stepsHtml; }
       else if (ev === 'token') { replyText += data.text; aiDiv.innerHTML = escapeHtml(replyText) + '<span class="typing"></span>'; }
       else if (ev === 'pending') { aiDiv.innerHTML = '⏸️ 已暂停，等待人工确认' + stepsHtml; aiDiv.appendChild(renderHitlCard(data.session_id, data.pending)); }
