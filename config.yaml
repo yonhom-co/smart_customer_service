@@ -46,6 +46,7 @@ security:
     price_change: confirm
     publish: confirm
   require_human_for: [confirm, audit]  # 这两级强制走 AskHuman
+  refund_period_days: 90   # 退款售后期（天）；演示放宽，生产建议 7 或 30
 
 # Phase 7: Feature Flags（运行时开关，支持灰度发布与紧急回滚）
 # tool_<name>: false  → 紧急禁用某工具（不改代码）

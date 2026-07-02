@@ -87,9 +87,12 @@ def test_permission_customer_service_cannot_change_price():
 
 
 def test_permission_supervisor_can_refund():
-    """主管有 create_refund 权限，客服没有。"""
+    """create_refund 所有角色均可发起（audit 强制 HITL 审批）。"""
     assert check_permission("supervisor", "create_refund") is True
-    assert check_permission("customer_service", "create_refund") is False
+    assert check_permission("operator", "create_refund") is True
+    assert check_permission("customer_service", "create_refund") is True
+    # 业务写操作仍限 operator/supervisor
+    assert check_permission("customer_service", "change_price") is False
 
 
 # ===== 业务工具直接调用 =====

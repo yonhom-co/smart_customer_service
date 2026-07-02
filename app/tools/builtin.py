@@ -111,21 +111,83 @@ def query_order(args: dict) -> str:
 
 
 def calc_refund(args: dict) -> str:
-    """计算订单可退款金额（mock：全额退款）。"""
-    return f"订单 {args.get('order_id')} 可退款金额 2999 元（全额）"
+    """计算订单可退款金额，校验退款条件（订单存在/已签收/未退款/售后期内）。"""
+    import sqlite3
+    from datetime import date, timedelta
+    from app.config import load_config
+    from app.sql.schema import DB_PATH
+
+    order_id = str(args.get("order_id", "")).strip()
+    if not order_id:
+        return "请提供订单号"
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        row = conn.execute(
+            "SELECT amount, status, paid_at FROM orders WHERE order_id = ?", (order_id,)
+        ).fetchone()
+    finally:
+        conn.close()
+    if not row:
+        return f"订单 {order_id} 不存在，无法计算退款"
+    amount, status, paid_at = row
+    if status == "已退款":
+        return f"订单 {order_id} 已退款，不可重复退款"
+    if status != "已签收":
+        return f"订单 {order_id} 状态为「{status}」，仅「已签收」订单可退"
+    # 售后期校验
+    period = int(load_config().get("security", {}).get("refund_period_days", 90))
+    try:
+        paid = date.fromisoformat(paid_at)
+        if date.today() > paid + timedelta(days=period):
+            return f"订单 {order_id} 已过 {period} 天售后期，不可退"
+    except (ValueError, TypeError):
+        pass  # paid_at 格式异常则跳过售后期校验
+    return f"订单 {order_id} 可退款金额 {amount} 元（全额）"
 
 
 class _RecordRefundNode(Node):
-    """子流第 1 步：记录退款单。"""
+    """子流第 1 步：记录退款单（写 refund 表 + 更新订单状态为已退款）。"""
 
     def prep(self, shared):
         return shared.get("tool_args", {})
 
     def exec(self, args):
-        return f"REFUND-{args.get('order_id', '?')}-001"
+        import sqlite3
+        from datetime import date
+        from app.sql.schema import DB_PATH
 
-    def post(self, shared, _prep, refund_id):
-        shared["refund_id"] = refund_id
+        order_id = str(args.get("order_id", "")).strip()
+        reason = args.get("reason") or "用户申请"
+        conn = sqlite3.connect(DB_PATH)
+        try:
+            row = conn.execute(
+                "SELECT amount, status FROM orders WHERE order_id = ?", (order_id,)
+            ).fetchone()
+            if not row:
+                return f"订单 {order_id} 不存在，无法创建退款"
+            amount, status = row
+            if status == "已退款":
+                return f"订单 {order_id} 已退款，不可重复退款"
+            # 生成 refund_id：R + YYYYMMDD + 当日序号（对齐示例 R20260615）
+            today = date.today()
+            prefix = f"R{today.strftime('%Y%m%d')}"
+            count = conn.execute(
+                "SELECT COUNT(*) FROM refund WHERE refund_id LIKE ?", (f"{prefix}%",)
+            ).fetchone()[0]
+            refund_id = f"{prefix}{count + 1:03d}"
+            conn.execute(
+                "INSERT INTO refund (refund_id, order_id, amount, reason, refunded_at) "
+                "VALUES (?,?,?,?,?)",
+                (refund_id, order_id, amount, reason, today.isoformat()),
+            )
+            conn.execute("UPDATE orders SET status = '已退款' WHERE order_id = ?", (order_id,))
+            conn.commit()
+            return refund_id
+        finally:
+            conn.close()
+
+    def post(self, shared, _prep, result):
+        shared["refund_id"] = result  # refund_id 或错误信息
         return "default"
 
 
@@ -136,10 +198,17 @@ class _NotifyNode(Node):
         return shared.get("refund_id", "?")
 
     def exec(self, refund_id):
-        return f"已通知用户退款单 {refund_id}，48h 内到账"
+        # refund_id 形如 R20260703001 才算成功，否则是错误信息不通知
+        if isinstance(refund_id, str) and refund_id.startswith("R"):
+            return f"已通知用户退款单 {refund_id}，48h 内到账"
+        return ""
 
     def post(self, shared, _prep, msg):
-        shared["tool_result"] = f"退款已创建：{shared.get('refund_id')}；{msg}"
+        refund_id = shared.get("refund_id", "")
+        if refund_id.startswith("R") and msg:
+            shared["tool_result"] = f"退款已创建：{refund_id}；{msg}"
+        else:
+            shared["tool_result"] = refund_id  # 错误信息（订单不存在/已退款等）
         return "default"
 
 
@@ -157,8 +226,8 @@ def default_registry() -> ToolRegistry:
                   "product_name": "产品名/品牌/品类（可选，模糊查询）"}, query_order)
     reg.register("calc_refund", "计算订单可退款金额",
                  {"order_id": "订单号"}, calc_refund)
-    reg.register("create_refund", "创建退款单并通知用户（高风险，子流）",
-                 {"order_id": "订单号"}, build_create_refund_subflow())
+    reg.register("create_refund", "创建退款单并通知用户（高风险，子流，必须经人工确认）",
+                 {"order_id": "订单号", "reason": "退款原因（可选，默认用户申请）"}, build_create_refund_subflow())
     # Phase 2: RAG 检索工具（知识库问答）
     reg.register("search_knowledge", "检索知识库（商品参数/退换货FAQ/平台规则）",
                  {"query": "查询词"}, search_knowledge)

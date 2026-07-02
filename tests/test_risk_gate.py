@@ -12,8 +12,9 @@ def test_risk_levels_from_config():
 
 def test_gate_asks_for_high_risk_proceeds_for_auto():
     g = RiskGate()
-    # create_refund 需 supervisor 权限 + audit 风险 → ask
+    # create_refund 所有角色可发起 + audit 风险 → ask（HITL）
     assert g._run({"role": "supervisor", "tool_call": {"tool": "create_refund", "args": {}}}) == "ask"
+    assert g._run({"role": "operator", "tool_call": {"tool": "create_refund", "args": {}}}) == "ask"
     # query_order 只读 → proceed
     assert g._run({"role": "operator", "tool_call": {"tool": "query_order", "args": {}}}) == "proceed"
 
@@ -21,10 +22,9 @@ def test_gate_asks_for_high_risk_proceeds_for_auto():
 def test_gate_denies_unauthorized():
     """无权限 → denied，不进 AskHuman。"""
     g = RiskGate()
-    # operator 无 create_refund 权限
-    assert g._run({"role": "operator", "tool_call": {"tool": "create_refund", "args": {}}}) == "denied"
-    # customer_service 无 change_price 权限
+    # customer_service 无业务写操作权限（改价/补货等）
     assert g._run({"role": "customer_service", "tool_call": {"tool": "change_price", "args": {}}}) == "denied"
+    assert g._run({"role": "customer_service", "tool_call": {"tool": "restock", "args": {}}}) == "denied"
 
 
 def test_skill_declares_auto_but_riskgate_still_blocks(tmp_path, monkeypatch):
