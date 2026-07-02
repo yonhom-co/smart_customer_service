@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv/
+
+# Environment / secrets (真实配置不入库)
+.env
+.env.local
+
+# IDE
+.vscode/
+.idea/
+.DS_Store
+
+# Claude Code 本地配置
+.claude/
+
+# 日志与本地数据
+*.log
+logs/
+data/local/
+
+能良电商AI中台复刻-开发计划.md

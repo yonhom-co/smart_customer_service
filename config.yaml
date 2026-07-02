@@ -1,0 +1,38 @@
+# 能良电商 AI 中台 — 应用配置
+# 运行时配置（非密钥）；密钥放 .env。config.py 会合并二者，.env 优先级更高。
+
+app:
+  name: 能良电商AI中台
+  env: dev
+  log_level: INFO
+
+llm:
+  # 默认 mock；配齐 .env 的 LLM_API_KEY 后自动切真实调用
+  provider: ${LLM_PROVIDER:-mock}
+  model: ${LLM_MODEL:-}
+  base_url: ${LLM_BASE_URL:-}
+  # Agent Loop 调用参数
+  temperature: 0.0
+  max_tokens: 2048
+
+# Agent Loop 参数（Phase 1 内核使用）
+agent:
+  max_steps: 8            # 单次任务最大步数，防失控
+  history_max_tokens: 6000 # 超阈值触发 CompactHistory 压缩
+  history_keep_recent: 6   # 压缩后保留最近 N 轮
+
+# Skill 子系统
+skills:
+  dir: ./skills            # markdown skill 文件目录（业务可变层）
+  hot_reload: true         # 是否热加载（开发期）
+
+# 安全（Phase 1 RiskGate 使用）
+security:
+  # 操作风险分级矩阵：auto=自动执行 / confirm=需确认 / audit=需审核
+  risk_levels:
+    query: auto            # 查询类
+    read: auto             # 只读类
+    price_change: confirm  # 改价
+    refund: audit          # 退款（高风险）
+    publish: confirm       # 上架/下架
+  require_human_for: [confirm, audit]  # 这两级强制走 AskHuman

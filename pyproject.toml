@@ -1,0 +1,24 @@
+[project]
+name = "smart-customer-service"
+version = "0.1.0"
+description = "能良电商 AI 中台复刻 — 类 Claude Code 架构（PocketFlow + Skill 混合方案）"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "pocketflow>=0.0.3",
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+# Phase 1+ 按需启用，避免 Phase 0 引入重依赖
+rag = ["chromadb", "sentence-transformers"]
+sql = ["sqlalchemy"]
+web = ["fastapi", "uvicorn", "websockets"]
+dev = ["pytest", "ruff"]
+
+[tool.uv]
+# 依赖由 uv 管理：uv sync 可复现 .venv
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
