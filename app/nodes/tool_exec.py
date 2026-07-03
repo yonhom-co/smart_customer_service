@@ -18,8 +18,9 @@ class ToolExec(Node):
     def exec(self, prep):
         meta = prep["meta"]
         if meta is None:
-            avail = ", ".join(self.registry.names())
-            return f"工具 {prep['tool']} 未注册，请从可用工具中选择：{avail}"
+            # 兜底安全网：工具未注册（LLM 编造的工具名）——RiskGate 已先拦，这里再防一道
+            return (f"工具「{prep['tool']}」不存在——严禁编造工具名。"
+                    f"只能从下列已注册工具中选择一个重新调用：\n{self.registry.tool_list_text()}")
         # Phase 7: feature flag 关闭的工具不执行（紧急下线）
         from app.feature_flag import is_tool_enabled
         if not is_tool_enabled(prep["tool"]):

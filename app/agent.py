@@ -41,7 +41,7 @@ def build_agent_flow(llm: LLMClient, registry: ToolRegistry | None = None) -> tu
     router = SkillRouter(llm)
     skill_exec = SkillExec()
     decide = DecideAction(llm, registry)
-    risk = RiskGate()
+    risk = RiskGate(registry)
     ask = AskHuman()
     tool = ToolExec(registry)
     compact = CompactHistory()
@@ -64,10 +64,11 @@ def build_agent_flow(llm: LLMClient, registry: ToolRegistry | None = None) -> tu
     decide - "skill" >> skill_exec
     decide - "done" >> end
 
-    # 风险门 → 放行 / 人工确认 / 越权拒绝
+    # 风险门 → 放行 / 人工确认 / 越权拒绝 / 编造工具名拦截
     risk - "proceed" >> tool
     risk - "ask" >> ask
     risk - "denied" >> compact     # 越权：拒绝执行，回主循环
+    risk - "not_found" >> compact # 工具名是 LLM 编造的：不执行，回主循环让其用真工具重试
     ask - "approved" >> tool
     ask - "rejected" >> compact    # 拒绝确认：不执行，回主循环
 

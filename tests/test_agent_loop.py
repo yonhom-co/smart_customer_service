@@ -138,3 +138,30 @@ def test_order_query_skill_is_readonly_no_confirmation():
     # 只读查询（risk=auto）：不应触发人工确认
     assert _events(shared, "human_confirm") == []
     assert "耳机" in shared["reply"]
+
+
+def test_fabricated_tool_name_blocked_and_recovers():
+    """LLM 编造工具名 update_price → RiskGate not_found 拦截不执行 → 回主循环用 change_price 重试。
+
+    防御 LLM 编造 get_sales_summary / update_price 等不存在的工具名：代码层强制拦截，
+    把"严禁编造 + 可用工具列表"写进 history，引导 LLM 用真工具重试。
+    """
+    script = [
+        {"action": "skill", "skill": "price-change"},
+        {"action": "tool", "tool": "update_price", "args": {"sku": "X9-256", "price": 3799}},   # 编造
+        {"action": "tool", "tool": "change_price", "args": {"sku": "X9-256", "new_price": 3799}},  # 重试用真工具
+        {"action": "done", "reply": "已改价。"},
+    ]
+    flow, _ = build_agent_flow(MockLLM(script))
+    shared = new_shared("把 X9-256 改成 3799", human_decisions=["approved"], role="operator")
+    flow.run(shared)
+    gates = [a for a in shared["audit"] if a["event"] == "risk_gate"]
+    # 编造的工具被 not_found 拦截，未执行
+    assert any(g["tool"] == "update_price" and g["decision"] == "not_found" for g in gates)
+    executed = _executed_tools(shared)
+    assert "update_price" not in executed
+    # 纠正信息进了 history（LLM 下一轮能看到）
+    assert any("update_price" in m.get("content", "") and "严禁编造" in m.get("content", "")
+               for m in shared["history"])
+    # 回主循环后用真工具重试，执行成功
+    assert "change_price" in executed

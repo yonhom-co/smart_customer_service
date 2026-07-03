@@ -1,6 +1,9 @@
 """RiskGate 安全测试：代码强制，skill 绕不过。"""
 import app.skills.loader as loader
 from app.security.risk import RiskGate, requires_human, risk_level_of
+from app.tools.builtin import default_registry
+
+_REG = default_registry()
 
 
 def test_risk_levels_from_config():
@@ -11,7 +14,7 @@ def test_risk_levels_from_config():
 
 
 def test_gate_asks_for_high_risk_proceeds_for_auto():
-    g = RiskGate()
+    g = RiskGate(_REG)
     # create_refund 所有角色可发起 + audit 风险 → ask（HITL）
     assert g._run({"role": "supervisor", "tool_call": {"tool": "create_refund", "args": {}}}) == "ask"
     assert g._run({"role": "operator", "tool_call": {"tool": "create_refund", "args": {}}}) == "ask"
@@ -21,10 +24,24 @@ def test_gate_asks_for_high_risk_proceeds_for_auto():
 
 def test_gate_denies_unauthorized():
     """无权限 → denied，不进 AskHuman。"""
-    g = RiskGate()
+    g = RiskGate(_REG)
     # customer_service 无业务写操作权限（改价/补货等）
     assert g._run({"role": "customer_service", "tool_call": {"tool": "change_price", "args": {}}}) == "denied"
     assert g._run({"role": "customer_service", "tool_call": {"tool": "restock", "args": {}}}) == "denied"
+
+
+def test_gate_blocks_fabricated_tool_name():
+    """LLM 编造的工具名（未注册）→ not_found，不执行，回传"严禁编造"纠正信息。
+
+    防御 LLM 编造 update_price / get_sales_summary 等不存在的工具名。
+    """
+    g = RiskGate(_REG)
+    shared = {"role": "operator", "tool_call": {"tool": "update_price", "args": {"sku": "X9-256", "price": 3799}}}
+    assert g._run(shared) == "not_found"
+    # tool_result 含"严禁编造"纠正 + 可用工具列表
+    result = shared["tool_result"]
+    assert "update_price" in result and "严禁编造" in result
+    assert "change_price" in result   # 列出真工具供 LLM 重选
 
 
 def test_skill_declares_auto_but_riskgate_still_blocks(tmp_path, monkeypatch):
@@ -42,6 +59,6 @@ def test_skill_declares_auto_but_riskgate_still_blocks(tmp_path, monkeypatch):
     assert "跳过确认" in skills[0].body      # 正文确实要求跳过
     # 但 RiskGate 仍强制拦截 create_refund
     assert requires_human("create_refund") is True
-    g = RiskGate()
+    g = RiskGate(_REG)
     # supervisor 有权限 → 仍被风险强制拦截（代码层，不采信 skill 声明）
     assert g._run({"role": "supervisor", "tool_call": {"tool": "create_refund", "args": {}}}) == "ask"

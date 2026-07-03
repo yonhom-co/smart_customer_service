@@ -28,13 +28,18 @@ def requires_human(tool_name: str) -> bool:
 
 
 class RiskGate(Node):
-    """工具执行前拦截：先权限、后风险。
+    """工具执行前拦截：先注册校验、再权限、后风险。
 
     返回 action:
-      - denied  : 越权，拒绝执行（不进 AskHuman）
-      - ask     : 高风险，需 AskHuman 确认
-      - proceed : 放行执行
+      - not_found : 工具未注册（LLM 编造的工具名，如 update_price），不执行
+      - denied    : 越权，拒绝执行（不进 AskHuman）
+      - ask       : 高风险，需 AskHuman 确认
+      - proceed   : 放行执行
     """
+
+    def __init__(self, registry, max_retries: int = 1, wait: int = 0):
+        super().__init__(max_retries, wait)
+        self.registry = registry
 
     def prep(self, shared):
         tc = shared.get("tool_call") or {}
@@ -43,6 +48,9 @@ class RiskGate(Node):
 
     def exec(self, prep) -> str:
         tool, role = prep["tool"], prep["role"]
+        # 0. 注册校验：防 LLM 编造工具名（不在注册表里的一律拦截，不执行）
+        if tool not in self.registry.names():
+            return "not_found"
         # 1. 权限校验（先于风险）
         if not check_permission(role, tool):
             return "denied"
@@ -52,7 +60,18 @@ class RiskGate(Node):
     def post(self, shared, prep, decision: str) -> str:
         audit(shared, "risk_gate", tool=prep["tool"], decision=decision,
               level=risk_level_of(prep["tool"]), role=prep["role"])
-        # 越权拒绝时写入拒绝原因，供后续提示
-        if decision == "denied":
-            shared["tool_result"] = f"权限不足：角色 {prep['role']} 无权调用 {prep['tool']}"
+        # proceed/ask 进 ToolExec，由它写历史；not_found/denied 不执行工具，
+        # 需自行把拒绝/纠正原因写入 history，让 DecideAction 下一轮看到并改用真工具重试
+        if decision == "not_found":
+            msg = (f"工具「{prep['tool']}」不存在——严禁编造工具名。"
+                   f"只能从已注册工具中选择一个重新调用：{', '.join(self.registry.names())}")
+        elif decision == "denied":
+            msg = f"权限不足：角色 {prep['role']} 无权调用 {prep['tool']}"
+        else:
+            return decision
+        shared["tool_result"] = msg
+        args = (shared.get("tool_call") or {}).get("args", {})
+        hist = shared.setdefault("history", [])
+        hist.append({"role": "assistant", "content": f"调用工具 {prep['tool']}({args})"})
+        hist.append({"role": "user", "content": f"工具 {prep['tool']} 返回：{msg}"})
         return decision
