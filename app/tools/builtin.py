@@ -232,7 +232,7 @@ def default_registry() -> ToolRegistry:
     reg.register("search_knowledge", "检索知识库（商品参数/退换货FAQ/平台规则）",
                  {"query": "查询词"}, search_knowledge)
     # Phase 3: Text2SQL 数据查询工具（只读，自然语言查经营数据）
-    reg.register("query_data", "查询经营数据（销量/库存/销售额/退款率等，自然语言转SQL）",
+    reg.register("query_data", "查询经营数据（销量/销售额/库存/退款率/毛利/品类统计等，自然语言转SQL）。所有经营数据查询一律用本工具",
                  {"query": "自然语言查询"}, query_data)
     # 报表生成工具（只读，多查询聚合+LLM解读）
     reg.register("generate_report", "生成经营报表（日报：销量/销售额/退款率/毛利/库存预警；品类分析：各品类占比/TOP商品）",

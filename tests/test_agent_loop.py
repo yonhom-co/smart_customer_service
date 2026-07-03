@@ -75,3 +75,66 @@ def test_rejected_high_risk_not_executed():
     assert confirm[0]["decision"] == "rejected"
     gate = _events(shared, "risk_gate")
     assert any(g["tool"] == "create_refund" and g["decision"] == "ask" for g in gate)
+
+
+# LLM 偶发返回 markdown 表格而非 JSON 决策（非标准格式）——复现线上 "出错: 未找到 JSON"
+_BAD_MARKDOWN = (
+    "订单 **O20260605002** 的详细信息如下：\n\n"
+    "| 项目 | 详情 |\n|---|---|\n"
+    "| 订单编号 | O20260605002 |\n| 下单平台 | 京东 |\n"
+    "| 订单金额 | 4,499元 |\n| 订单状态 | 已签收 |\n"
+)
+
+
+def test_chat_json_retry_recovers_from_non_json_output():
+    """LLM 先返回 markdown（非 JSON），chat_json 把报错回传 LLM 重试后恢复。
+
+    验收：流程不报 "出错"，最终回复为重试后 LLM 给出的合法结果。
+    """
+    script = [
+        {"action": "skill", "skill": "refund-flow"},
+        {"action": "tool", "tool": "query_order", "args": {"order_id": "O20260605002"}},
+        _BAD_MARKDOWN,  # DecideAction 第1次：markdown（解析失败 → 带报错重试）
+        {"action": "done", "reply": "订单 O20260605002 已签收，金额 4499 元。"},  # 重试成功
+    ]
+    flow, _ = build_agent_flow(MockLLM(script))
+    shared = new_shared("查一下订单O20260605002")
+    flow.run(shared)
+    assert "O20260605002" in shared["reply"]
+    assert "出错" not in shared["reply"]
+
+
+def test_chat_json_persistent_failure_falls_back_gracefully():
+    """LLM 持续返回 markdown，重试耗尽 → 兜底 "查不到订单"（而非 "出错: 未找到 JSON"）。"""
+    script = [
+        {"action": "skill", "skill": "refund-flow"},
+        {"action": "tool", "tool": "query_order", "args": {"order_id": "O20260605002"}},
+        _BAD_MARKDOWN, _BAD_MARKDOWN, _BAD_MARKDOWN,  # 3 次（max_retries=2）全失败
+    ]
+    flow, _ = build_agent_flow(MockLLM(script))
+    shared = new_shared("查一下订单O20260605002")
+    flow.run(shared)
+    assert shared["reply"] == "查不到订单"
+    assert "出错" not in shared["reply"]
+    assert "未找到 JSON" not in shared["reply"]
+    assert any(a["event"] == "decide_json_fallback" for a in shared["audit"])
+
+
+def test_order_query_skill_is_readonly_no_confirmation():
+    """查看订单详情走 order-query（只读 auto），不误选 refund-flow、不触发人工确认。
+
+    回归："我只想看看耳机订单详情"曾被误路由到 refund-flow（audit 写流程）。
+    """
+    script = [
+        {"action": "skill", "domain": "customer", "skill": "order-query"},
+        {"action": "tool", "tool": "query_order", "args": {"product_name": "耳机"}},
+        {"action": "done", "reply": "找到 3 笔耳机相关订单：O20260608003、O20260612005、O20260628011。"},
+    ]
+    flow, _ = build_agent_flow(MockLLM(script))
+    shared = new_shared("我只想看看耳机订单详情")
+    flow.run(shared)
+    assert shared["loaded_skills"] == ["order-query"]
+    assert _executed_tools(shared) == ["query_order"]
+    # 只读查询（risk=auto）：不应触发人工确认
+    assert _events(shared, "human_confirm") == []
+    assert "耳机" in shared["reply"]

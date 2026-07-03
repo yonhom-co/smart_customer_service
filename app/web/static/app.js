@@ -132,7 +132,7 @@ async function send() {
       if (ev === 'step') { stepsHtml = renderSteps(stepsHtml, [data]); aiDiv.innerHTML = (replyText ? escapeHtml(replyText) : '<span class="typing"></span>') + stepsHtml; }
       else if (ev === 'token') { replyText += data.text; aiDiv.innerHTML = escapeHtml(replyText) + '<span class="typing"></span>'; }
       else if (ev === 'pending') { aiDiv.innerHTML = '⏸️ 已暂停，等待人工确认' + stepsHtml; aiDiv.appendChild(renderHitlCard(data.session_id, data.pending)); }
-      else if (ev === 'done') { if (data.reply) replyText = data.reply; aiDiv.innerHTML = escapeHtml(replyText) + stepsHtml; }
+      else if (ev === 'done') { if (data.status === 'awaiting_confirmation') { /* pending 卡片已占位，done 仅作流结束信号，不覆盖气泡 */ } else { if (data.reply) replyText = data.reply; aiDiv.innerHTML = escapeHtml(replyText) + stepsHtml; } }
       else if (ev === 'error') { aiDiv.innerHTML = '<span style="color:#dc2626">出错: ' + escapeHtml(data.message) + '</span>'; }
       scrollDown();
     });
@@ -160,7 +160,7 @@ async function decideStream(sessionId, decision, card) {
       if (ev === 'step') { stepsHtml = renderSteps(stepsHtml, [data]); aiDiv.innerHTML = (replyText ? escapeHtml(replyText) : '<span class="typing"></span>') + stepsHtml; }
       else if (ev === 'token') { replyText += data.text; aiDiv.innerHTML = escapeHtml(replyText) + '<span class="typing"></span>'; }
       else if (ev === 'pending') { aiDiv.innerHTML = '⏸️ 仍需确认' + stepsHtml; aiDiv.appendChild(renderHitlCard(data.session_id, data.pending)); }
-      else if (ev === 'done') { if (data.reply) replyText = data.reply; aiDiv.innerHTML = escapeHtml(replyText) + stepsHtml; }
+      else if (ev === 'done') { if (data.status === 'awaiting_confirmation') { /* pending 卡片已占位，done 仅作流结束信号，不覆盖气泡 */ } else { if (data.reply) replyText = data.reply; aiDiv.innerHTML = escapeHtml(replyText) + stepsHtml; } }
       else if (ev === 'error') { aiDiv.innerHTML = '<span style="color:#dc2626">出错: ' + escapeHtml(data.message) + '</span>'; }
       scrollDown();
     });

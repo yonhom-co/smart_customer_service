@@ -80,5 +80,5 @@ def test_skills_endpoint():
     r = c.get("/skills")
     assert r.status_code == 200
     skills = r.json()
-    assert len(skills) == 8
+    assert len(skills) == 9
     assert all("domain" in s for s in skills)
