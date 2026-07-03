@@ -15,6 +15,7 @@ from __future__ import annotations
 from typing import Callable
 
 from app.llm.client import AnthropicLLM, MockLLM, get_llm
+from app.audit import audit
 from app.session.pending import PendingConfirmationError
 from app.session.store import SessionStore
 
@@ -91,6 +92,31 @@ def _persist_shared(store: SessionStore, sess, shared, status: str, reply: str =
     store.update(sess)
 
 
+def _record_eval(shared: dict, llm, session_id: str, reply: str) -> None:
+    """会话结束采集评测数据入审计（→ /trace 可见，体现"效果可量化"）。
+
+    - session_metrics：从 audit 派生（解决率/工具/HITL/是否完成），规则计算无 LLM 成本
+    - session_judge：仅对真实 LLM 且有回复时跑 LLM-as-Judge（4 维打分）；mock/无回复跳过省成本
+    """
+    from app.eval.metrics import collect_from_audit, compute_metric_score
+    metrics = collect_from_audit(shared, session_id)
+    audit(shared, "session_metrics", **metrics.to_dict())
+    # 度量分（纯规则，无 LLM 成本）：工具准确率/产物可用/引用真实/无滥用 + token 观测
+    audit(shared, "session_metric_score", **compute_metric_score(shared))
+    if reply and not llm.is_mock:
+        from app.eval.judge import judge as _judge
+        try:
+            # 传 tool_result 作 context，让 judge 据实核准确性（而非凭空猜）
+            j = _judge(llm, shared.get("user_input", ""), reply,
+                       context=str(shared.get("tool_result", ""))[:500])
+            audit(shared, "session_judge", score=j.score,
+                  relevance=j.relevance, accuracy=j.accuracy,
+                  completeness=j.completeness, helpfulness=j.helpfulness,
+                  reason=(j.reason or "")[:120])
+        except Exception as e:
+            audit(shared, "session_judge", error=str(e)[:100])
+
+
 def run_session(session_id: str, message: str, role: str = "operator",
                 llm=None, store: SessionStore | None = None,
                 on_event: EventHandler | None = None) -> dict:
@@ -123,6 +149,7 @@ def run_session(session_id: str, message: str, role: str = "operator",
         # 把本轮回复写入 history，供下一轮上下文
         if reply:
             shared.setdefault("history", []).append({"role": "assistant", "content": reply})
+        _record_eval(shared, llm, session_id, reply)
         _persist_shared(store, sess, shared, "completed", reply)
         if on_event:
             on_event("done", {"reply": reply, "status": "completed"})
@@ -138,6 +165,7 @@ def run_session(session_id: str, message: str, role: str = "operator",
         return {"status": "awaiting_confirmation", "pending": e.pending.__dict__,
                 "session_id": session_id, "audit": sess.audit[-10:]}
     except Exception as e:
+        _record_eval(shared, llm, session_id, reply="")
         _persist_shared(store, sess, shared, "failed", f"出错: {e}")
         if on_event:
             on_event("error", {"message": str(e)})
@@ -166,6 +194,7 @@ def decide(session_id: str, decision: str, store: SessionStore | None = None, ll
         _emit_audit(shared, on_event)
         reply = _stream_reply(shared, llm, on_event)
         sess.pending = None
+        _record_eval(shared, llm, session_id, reply)
         _persist_shared(store, sess, shared, "completed", reply)
         if on_event:
             on_event("done", {"reply": reply, "status": "completed"})

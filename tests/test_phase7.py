@@ -105,3 +105,111 @@ def test_metrics_endpoint():
     r = c.get("/metrics")
     assert r.status_code == 200
     assert "total_sessions" in r.json()
+
+
+# ===== 评测数据入审计 =====
+
+class _StubLLM:
+    """非 mock 桩 LLM：chat 返回预设 JSON，测 _record_eval 的 judge 路径（不调真实 API）。"""
+    is_mock = False
+
+    def __init__(self, resp):
+        self._resp = resp
+
+    def chat(self, messages):
+        import json
+        return json.dumps(self._resp, ensure_ascii=False)
+
+    def chat_json(self, messages, max_retries=2):
+        from app.llm.client import extract_json
+        return extract_json(self.chat(messages))
+
+    def health_check(self):
+        return {"ok": True}
+
+
+def test_record_eval_adds_metrics_and_judge_to_audit():
+    """会话结束 → session_metrics（规则）+ session_judge（LLM 4 维打分）入审计，/trace 可见。"""
+    from app.session.runner import _record_eval
+    shared = {
+        "session_id": "s-eval",
+        "user_input": "查一下 O20260601001",
+        "reply": "订单 O20260601001 已签收，金额 3999 元。",
+        "audit": [
+            {"event": "skill_selected", "skill": "order-query", "domain": "customer"},
+            {"event": "tool_executed", "tool": "query_order"},
+        ],
+    }
+    llm = _StubLLM({"relevance": 5, "accuracy": 5, "completeness": 4, "helpfulness": 5, "reason": "准确"})
+    _record_eval(shared, llm, "s-eval", shared["reply"])
+    events = [a["event"] for a in shared["audit"]]
+    assert "session_metrics" in events
+    assert "session_judge" in events
+    m = next(a for a in shared["audit"] if a["event"] == "session_metrics")
+    assert m["skill"] == "order-query" and m["tools_used"] == ["query_order"] and m["completed"] is True
+    j = next(a for a in shared["audit"] if a["event"] == "session_judge")
+    assert j["score"] == 4.75 and j["relevance"] == 5 and j["completeness"] == 4
+
+
+def test_record_eval_skips_judge_for_mock():
+    """mock LLM 不跑 judge（省成本），但仍记 session_metrics。"""
+    from app.session.runner import _record_eval
+    from app.llm.client import MockLLM
+    shared = {"session_id": "s2", "user_input": "x", "reply": "y", "audit": []}
+    _record_eval(shared, MockLLM(), "s2", "y")
+    events = [a["event"] for a in shared["audit"]]
+    assert "session_metrics" in events
+    assert "session_judge" not in events
+
+
+# ===== 度量分（规则）=====
+
+def test_compute_metric_score_clean_session():
+    """干净会话：工具命中/产物可用/引用真实/无滥用 全 1 → 综合分 4。"""
+    from app.eval.metrics import compute_metric_score
+    shared = {
+        "audit": [
+            {"event": "skill_selected", "skill": "order-query"},
+            {"event": "tool_executed", "tool": "query_order"},
+        ],
+        "loaded_skills": ["order-query"],
+        "reply": "订单 O20260601001 金额 3999 元，已签收。",
+        "tool_result": '{"order_id":"O20260601001","amount":3999.0,"status":"已签收"}',
+        "history": [{"role": "user", "content": "查订单"}, {"role": "assistant", "content": "3999"}],
+    }
+    m = compute_metric_score(shared)
+    assert m["tool_accuracy"] == 1
+    assert m["artifact_usable"] == 1
+    assert m["citation_authentic"] == 1
+    assert m["no_abuse"] == 1
+    assert m["metric_score"] == 4
+    assert m["est_tokens"] > 0
+
+
+def test_compute_metric_score_fabricated_numbers():
+    """reply 含工具结果里没有的数字 → 引用真实性 0 → 综合分 3。"""
+    from app.eval.metrics import compute_metric_score
+    shared = {
+        "audit": [{"event": "tool_executed", "tool": "query_order"}],
+        "loaded_skills": ["order-query"],
+        "reply": "订单金额 99999 元。",   # 99999 不在 tool_result
+        "tool_result": '{"amount":3999.0}',
+    }
+    m = compute_metric_score(shared)
+    assert m["citation_authentic"] == 0
+    assert m["metric_score"] == 3
+
+
+def test_compute_metric_score_tool_abuse():
+    """同一工具连续调用 6 次 → 无滥用 0 → 综合分 3。"""
+    from app.eval.metrics import compute_metric_score
+    shared = {
+        "audit": [{"event": "tool_executed", "tool": "query_order"} for _ in range(6)],
+        "loaded_skills": ["order-query"],
+        "reply": "订单 3999 元。",
+        "tool_result": '{"amount":3999.0}',
+    }
+    m = compute_metric_score(shared)
+    assert m["no_abuse"] == 0
+    assert m["max_tool_run"] == 6
+    assert m["metric_score"] == 3

@@ -7,6 +7,18 @@ const sendBtn = document.getElementById('send');
 const roleEl = document.getElementById('role');
 let sessionId = null;   // 多轮对话复用同一会话
 
+const traceBtn = document.getElementById('trace-btn');
+
+function setSession(id) {
+  sessionId = id;
+  if (traceBtn) traceBtn.disabled = false;   // 拿到 session_id 后激活审计按钮
+}
+
+function openTrace() {
+  if (!sessionId) { alert('请先发送一条消息生成会话'); return; }
+  window.open('/trace/' + sessionId, '_blank');
+}
+
 const STEP_ICON = {
   skill_selected: '🎯', tool_executed: '🔧', risk_gate: '🛡️',
   human_confirm: '⚠️', guardrail: '🚧',
@@ -128,7 +140,7 @@ async function send() {
       body: JSON.stringify({ message: text, role: roleEl.value, session_id: sessionId }),
     });
     await consumeSSE(resp, (ev, data) => {
-      if (data.session_id) sessionId = data.session_id;
+      if (data.session_id) setSession(data.session_id);
       if (ev === 'step') { stepsHtml = renderSteps(stepsHtml, [data]); aiDiv.innerHTML = (replyText ? escapeHtml(replyText) : '<span class="typing"></span>') + stepsHtml; }
       else if (ev === 'token') { replyText += data.text; aiDiv.innerHTML = escapeHtml(replyText) + '<span class="typing"></span>'; }
       else if (ev === 'pending') { aiDiv.innerHTML = '⏸️ 已暂停，等待人工确认' + stepsHtml; aiDiv.appendChild(renderHitlCard(data.session_id, data.pending)); }

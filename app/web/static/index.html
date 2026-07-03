@@ -59,11 +59,16 @@
   .badge-flow { background: #fef3c7; color: #92400e; }
   .typing { display: inline-block; width: 3px; height: 16px; background: var(--muted); animation: blink 1s infinite; vertical-align: middle; }
   @keyframes blink { 50% { opacity: 0; } }
+  /* header 审计轨迹按钮 */
+  .trace-btn { margin-left: auto; background: rgba(255,255,255,0.15); color: #fff; border: 1px solid rgba(255,255,255,0.4); padding: 6px 12px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+  .trace-btn:hover { background: rgba(255,255,255,0.28); }
+  .trace-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 </style>
 </head>
 <body>
 <header>
   <h1>电商 AI 中台</h1>
+  <button id="trace-btn" class="trace-btn" disabled onclick="openTrace()" title="新窗口打开本会话审计轨迹">审计轨迹 ↗</button>
   <div class="role-select">
     <span>当前角色</span>
     <select id="role">
