@@ -1,4 +1,4 @@
-// 能良电商 AI 中台前端交互（流式版）
+// 电商 AI 中台前端交互（流式版）
 // /chat 与 /decide/stream 都是 SSE：step → token → pending/done
 
 const messagesEl = document.getElementById('messages');
