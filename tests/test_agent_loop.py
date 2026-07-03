@@ -165,3 +165,27 @@ def test_fabricated_tool_name_blocked_and_recovers():
                for m in shared["history"])
     # 回主循环后用真工具重试，执行成功
     assert "change_price" in executed
+
+
+def test_narrated_tool_call_corrected_to_real_call():
+    """LLM 把 calc_refund 写进 reply（action=done + "调用工具 calc_refund(...) 返回异常"）→
+    叙述守卫纠正重试 → 真 action=tool 调用 calc_refund，不再把"返回异常"推给用户。
+
+    回归：用户问"退掉O20260628011"，LLM 叙述 calc_refund 调用并编造"返回异常"，
+    实际 calc_refund 工具正常（直接调用返回"可退款 899 元"）。
+    """
+    script = [
+        {"action": "skill", "skill": "refund-flow"},
+        {"action": "done", "reply": "调用工具 calc_refund({'order_id': 'O20260628011'})\n返回异常"},  # 叙述
+        {"action": "tool", "tool": "calc_refund", "args": {"order_id": "O20260628011"}},  # 纠正后真调
+        {"action": "done", "reply": "订单 O20260628011 可退款 899 元。"},
+    ]
+    flow, _ = build_agent_flow(MockLLM(script))
+    shared = new_shared("那帮我退掉O20260628011这一笔吧", role="operator")
+    flow.run(shared)
+    # 真正调了 calc_refund（非叙述）
+    assert "calc_refund" in _executed_tools(shared)
+    # 触发了叙述守卫
+    assert any(a["event"] == "decide_narration_retry" for a in shared["audit"])
+    # 最终回复不含编造的"返回异常"
+    assert "返回异常" not in shared.get("reply", "")

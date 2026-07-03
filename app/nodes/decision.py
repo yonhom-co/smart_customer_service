@@ -108,17 +108,7 @@ class DecideAction(Node):
             '或 {"action":"done","reply":"..."}'
         )
         msgs = [{"role": "system", "content": system}] + list(history)
-        try:
-            decision = self.llm.chat_json(msgs)
-        except ValueError:
-            # chat_json 重试后仍无法解析（LLM 持续返回 markdown 表格/解释而非 JSON）：
-            # 优雅降级为友好回复，不向前端抛 "出错: 未找到 JSON..."。
-            # 退款/订单查询场景 → "查不到订单"；其余场景给通用兜底。
-            audit(shared, "decide_json_fallback")
-            skill = shared.get("chosen_skill", "")
-            reply = ("查不到订单" if skill == "refund-flow"
-                     else "抱歉，暂时无法处理您的请求，请稍后重试或换种方式提问。")
-            return {"action": "done", "reply": reply}
+        decision = self._decide_with_narration_guard(shared, msgs)
         # 代码级防重复：连续两次同一工具同一参数 → 强制结束，避免空转浪费 API
         if decision.get("action") == "tool":
             cur_tool = decision.get("tool")
@@ -126,6 +116,54 @@ class DecideAction(Node):
             if cur_tool == last_tool and cur_args == str(shared.get("last_tool_args", "")):
                 decision = {"action": "done", "reply": shared.get("tool_result", "(已完成)")}
         return decision
+
+    _NARRATION_MAX = 2  # 叙述守卫最多纠正重试次数
+
+    def _decide_with_narration_guard(self, shared, msgs):
+        """调 chat_json 取决策；若 LLM 把工具调用写进 reply（叙述而非 action=tool）则纠正重试。
+
+        glm-5.2 偶发返回 action=done 但 reply 里写「调用工具 calc_refund(...)」「返回异常」
+        （描述而非真正发起）。守卫检测到这种叙述就回传纠正、要求用 action=tool 真调。
+        """
+        history_msgs = list(msgs)
+        decision = {"action": "done", "reply": ""}
+        for attempt in range(self._NARRATION_MAX + 1):
+            try:
+                decision = self.llm.chat_json(history_msgs)
+            except ValueError:
+                # chat_json 重试后仍无法解析 → 优雅降级，不抛 "出错: 未找到 JSON..."
+                audit(shared, "decide_json_fallback")
+                skill = shared.get("chosen_skill", "")
+                reply = ("查不到订单" if skill == "refund-flow"
+                         else "抱歉，暂时无法处理您的请求，请稍后重试或换种方式提问。")
+                return {"action": "done", "reply": reply}
+            if decision.get("action") == "done" and self._is_narrated_tool_call(decision.get("reply", "")):
+                audit(shared, "decide_narration_retry", attempt=attempt)
+                if attempt >= self._NARRATION_MAX:
+                    # 重试耗尽：友好兜底，不把"调用工具…返回异常"的叙述推给用户
+                    return {"action": "done",
+                            "reply": "抱歉，处理该请求时遇到问题，请稍后重试或换种方式描述。"}
+                history_msgs = history_msgs + [
+                    {"role": "assistant", "content": decision.get("reply", "")},
+                    {"role": "user", "content": (
+                        "你刚才把工具调用写进了回复文本（如「调用工具 calc_refund(...)」），"
+                        "这只是描述、并未真正发起。必须返回 action=tool 并带上真实工具名与参数来真正调用，"
+                        "严禁在 reply 里「描述」调用或编造结果（如编造「返回异常」）。"
+                    )},
+                ]
+                continue
+            return decision
+        return decision
+
+    def _is_narrated_tool_call(self, reply: str) -> bool:
+        """reply 出现「<已注册工具名>(」调用语法 → LLM 在描述工具调用而非用 action=tool 发起。
+
+        精确匹配工具名紧跟半角左括号（如 calc_refund( ），避免误伤正常回复里提到工具名。
+        """
+        if not reply:
+            return False
+        import re
+        return any(re.search(rf"\b{re.escape(n)}\(", reply) for n in self.registry.names())
 
     def post(self, shared, _prep, decision):
         shared["step_count"] = shared.get("step_count", 0) + 1
