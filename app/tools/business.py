@@ -101,7 +101,7 @@ def apply_promotion(args: dict) -> str:
 
 def register_business_tools(registry) -> None:
     """注册业务工具到 ToolRegistry。risk 级别在 config.security 配置。"""
-    registry.register("change_price", "修改商品售价（高风险写操作）",
+    registry.register("change_price", "修改商品在库售价（product 表的 SKU 标价/定价，非订单金额；高风险写操作）",
                      {"sku": "商品编码", "new_price": "新售价"}, change_price)
     registry.register("publish_product", "商品上架/下架",
                      {"sku": "商品编码", "action": "publish或unpublish"}, publish_product)

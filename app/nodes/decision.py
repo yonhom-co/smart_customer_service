@@ -94,15 +94,15 @@ class DecideAction(Node):
             f"{skill_ctx}\n可用工具:\n{tools}\n\n"
             "重要规则：\n"
             "1. 用户意图匹配已加载 skill 时，直接调用对应工具（action=tool）。"
-            "严禁以「无权限/高风险/需确认/我是 AI 不能操作」为由拒绝调用或自行向用户请示——"
+            "严禁以「无权限/高风险/需确认/我是 AI 不能操作/无法访问个人账户数据/超出范围/不是我的职责」为由拒绝调用或自行向用户请示——"
             "权限校验由代码层 RiskGate 强制执行（越权会被拦截并告知用户），"
             "高风险的人工确认由系统自动暂停并弹确认卡片（AskHuman）。"
             "你只负责发起工具调用，确认与权限都由系统处理，不是你该拦的环节。\n"
             "2. 当上一步工具已返回完整结果，直接 action=done 并基于结果给出最终回复，不要重复调用同一工具。\n"
             "3. 只有需要新信息或新操作时才继续调用工具，且不重复相同调用。\n"
             "4. 工具名必须从上方「可用工具」列表**原样照抄**，严禁编造列表外不存在的名字"
-            "（如 get_sales_summary 这类从未注册的名字）。常见意图映射：查经营数据/销量/库存→query_data、"
-            "查订单→query_order、退款/退货创建→create_refund、检索知识→search_knowledge。"
+            "（如 get_sales_summary / update_price 这类从未注册的名字）。常见意图映射：查经营数据/销量/库存→query_data、"
+            "查订单→query_order、改商品定价→change_price、上下架→publish_product、补货→restock、退款/退货创建→create_refund、检索知识→search_knowledge。"
             "调用工具必须用 action=tool，严禁在 reply 文本里「描述」调用或编造结果。\n"
             '返回 JSON: {"action":"tool","tool":"<name>","args":{...}} '
             '或 {"action":"done","reply":"..."}'
